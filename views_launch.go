@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
+	"github.com/dengwenyu/apksim-gui/internal/apksim"
 	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
@@ -12,76 +14,6 @@ import (
 
 func renderLaunchView(cx *core.Scope, s *appState) core.Node {
 	colors := ui.ColorsOf(cx)
-
-	// 顶部紧凑 APK 拖放 + 路径输入 + 预检/启动主操作栏
-	topBar := core.View{
-		Label:           "拖拽 APK 或 splits 目录到此处启动",
-		OnFileDragEnter: func() { s.dragActive.Set(true) },
-		OnFileDragLeave: func() { s.dragActive.Set(false) },
-		OnFileDrop:      s.handleFileDrop,
-		Style: core.Style{
-			Direction:    core.Row,
-			Wrap:         core.Wrap,
-			AlignItems:   core.AlignCenter,
-			Gap:          workspaceui.SpaceS,
-			Padding:      core.All(workspaceui.SpaceS),
-			CornerRadius: ui.RadiusCard,
-			BorderWidth:  1,
-		},
-		StyleFunc: func() core.Style {
-			kit := workspaceui.ColorsOf(cx)
-			if s.dragActive.Get() {
-				return core.Style{Background: kit.Selected(), BorderColor: colors.Accent()}
-			}
-			return core.Style{Background: colors.Raised(), BorderColor: colors.Border()}
-		},
-		Children: []core.Node{
-			ui.Icon(lucide.Upload, 16, colors.Accent),
-			core.Input{
-				Label:       "APK / .apks / .xapk / splits 目录",
-				Placeholder: "输入或拖入 APK / .apks / .xapk / splits 目录路径",
-				Value:       s.apkPath.Get,
-				OnChange:    s.apkPath.Set,
-				OnSubmit:    func(string) { s.launchWithConfirm(s.currentLaunchOptions()) },
-				Style: core.Style{
-					FlexGrow:     1,
-					MinWidth:     core.Pt(220),
-					FontSize:     13,
-					Height:       core.Pt(ui.ButtonHeight),
-					CornerRadius: ui.RadiusControl,
-					BorderWidth:  1,
-					Padding:      core.Symmetric(0, workspaceui.SpaceS),
-				},
-				StyleFunc: func() core.Style {
-					return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
-				},
-			},
-			ui.Button{
-				Text:    "保存",
-				Icon:    lucide.BookmarkPlus,
-				Size:    ui.SizeSmall,
-				Variant: ui.ButtonSecondary,
-				OnPress: s.quickSavePreset,
-			},
-			ui.Button{
-				Text:    "预检",
-				Icon:    lucide.ScanSearch,
-				Size:    ui.SizeSmall,
-				Variant: ui.ButtonSecondary,
-				OnPress: func() {
-					s.launchTab.Set("compat")
-					s.runCompat()
-				},
-			},
-			ui.Button{
-				Text:    "启动实例",
-				Icon:    lucide.Play,
-				Size:    ui.SizeSmall,
-				Variant: ui.ButtonPrimary,
-				OnPress: func() { s.launchWithConfirm(s.currentLaunchOptions()) },
-			},
-		},
-	}
 
 	pipelineStrip := core.Dynamic(func(cx *core.Scope) core.Node {
 		return renderPipeline(cx, s.pipeline.Get())
@@ -96,10 +28,10 @@ func renderLaunchView(cx *core.Scope, s *appState) core.Node {
 			s.launchTab.Set(v)
 		},
 		Options: []ui.Option[string]{
-			{Value: "general", Label: "常规参数"},
-			{Value: "advanced", Label: "高级与诊断"},
-			{Value: "inject", Label: "预置注入"},
-			{Value: "compat", Label: "预检报告"},
+			{Value: "general", Label: s.tr("launch.tab.general")},
+			{Value: "advanced", Label: s.tr("launch.tab.advanced")},
+			{Value: "inject", Label: s.tr("launch.tab.presets")},
+			{Value: "compat", Label: s.tr("launch.tab.preflight")},
 		},
 	}
 
@@ -116,25 +48,238 @@ func renderLaunchView(cx *core.Scope, s *appState) core.Node {
 		}
 	})
 
-	return core.Scroll{
-		Style: ui.FillRest,
-		Children: []core.Node{
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		apk := strings.TrimSpace(s.apkPath.Get())
+		apps := s.apps.Get()
+		var matchedApp *apksim.AppEntry
+		for i := range apps {
+			if apk != "" && filepath.Clean(apps[i].APKPath) == filepath.Clean(apk) {
+				c := apps[i]
+				matchedApp = &c
+				break
+			}
+		}
+
+		displayName := "未选择目标 APK"
+		pkgText := "请从下拉选择应用或拖入 APK 文件"
+		if matchedApp != nil {
+			displayName = matchedApp.Label
+			if matchedApp.Package != "" {
+				pkgText = matchedApp.Package
+			} else {
+				pkgText = filepath.Base(apk)
+			}
+		} else if apk != "" {
+			displayName = filepath.Base(apk)
+			pkgText = "未入库 APK"
+		}
+
+		slotPrefix := strings.TrimSpace(s.dataSlots.Get())
+		slotBadgeText := "槽池: default / instance-N"
+		if slotPrefix != "" {
+			slotBadgeText = fmt.Sprintf("槽前缀: %s-N", slotPrefix)
+		}
+
+		appRows := make([]core.Node, 0, len(apps)+1)
+		for _, item := range apps {
+			a := item
+			isSel := matchedApp != nil && filepath.Clean(a.APKPath) == filepath.Clean(matchedApp.APKPath)
+			sub := a.Package
+			if sub == "" {
+				sub = filepath.Base(a.APKPath)
+			}
+			var trailing core.Node
+			if a.PresetID != "" {
+				trailing = ui.Badge{Text: "已存配置", Variant: ui.BadgeAccent}
+			}
+			appRows = append(appRows, ui.ListRow{
+				Icon: lucide.Package,
+				IconTint: func() core.Color {
+					if isSel {
+						return colors.Accent()
+					}
+					return colors.Muted()
+				},
+				Title:    a.Label,
+				Subtitle: sub,
+				Trailing: trailing,
+				Selected: func() bool { return isSel },
+				Label:    a.Label,
+				OnPress:  func() { s.configureAppEntry(a) },
+			})
+		}
+
+		leftChildren := []core.Node{
 			core.View{
-				Style: core.Style{Padding: core.All(workspaceui.SpaceL), Gap: workspaceui.SpaceM},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
 				Children: []core.Node{
-					topBar,
-					pipelineStrip,
-					tabs,
-					tabBody,
-					core.Text{
-						Content:   "注：启动器自动注入 TMPDIR=/tmp 以规避 Alma scratch 目录导致的 NoClassDefFoundError。",
-						Style:     ui.TypeCaption,
-						StyleFunc: ui.Colored(colors.Muted),
+					core.Text{Content: fmt.Sprintf("目标应用 (%d)", len(apps)), Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)},
+					core.View{Style: core.Style{FlexGrow: 1}},
+					ui.Button{
+						Text:    "新建/清空",
+						Size:    ui.SizeSmall,
+						Variant: ui.ButtonGhost,
+						OnPress: func() { s.resetLaunchForm() },
 					},
 				},
 			},
-		},
-	}
+			hDivider(colors),
+			core.Scroll{
+				Style: ui.FillRest,
+				Children: []core.Node{
+					core.View{
+						Style:    core.Style{Padding: core.All(workspaceui.SpaceS), Gap: 4},
+						Children: appRows,
+					},
+				},
+			},
+		}
+
+		if matchedApp != nil && matchedApp.Package != "" {
+			prefixes := apksim.SlotPrefixesForPackage(s.slots.Get(), matchedApp.Package)
+			if len(prefixes) > 0 {
+				slotNodes := []core.Node{
+					ui.ListRow{
+						Icon:     lucide.Database,
+						IconTint: func() core.Color { if slotPrefix == "" { return colors.Accent() }; return colors.Muted() },
+						Title:    "默认自动",
+						Subtitle: "default / instance-N",
+						Selected: func() bool { return slotPrefix == "" },
+						OnPress:  func() { s.dataSlots.Set("") },
+					},
+				}
+				for _, pfx := range prefixes {
+					p := pfx
+					isSlotSel := slotPrefix == p
+					slotNodes = append(slotNodes, ui.ListRow{
+						Icon:     lucide.Database,
+						IconTint: func() core.Color { if isSlotSel { return colors.Accent() }; return colors.Muted() },
+						Title:    p,
+						Subtitle: p + "-N",
+						Selected: func() bool { return isSlotSel },
+						OnPress:  func() { s.dataSlots.Set(p) },
+					})
+				}
+				leftChildren = append(leftChildren,
+					hDivider(colors),
+					core.View{
+						Style: core.Style{Padding: core.All(workspaceui.SpaceS), Gap: 4},
+						Children: append([]core.Node{
+							core.View{
+								Style:    core.Style{Padding: core.Symmetric(2, workspaceui.SpaceXS)},
+								Children: []core.Node{core.Text{Content: "目标数据槽前缀", Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)}},
+							},
+						}, slotNodes...),
+					},
+				)
+			}
+		}
+
+		masterCol := core.View{
+			Label:           "拖拽 APK 或 splits 目录到此处启动",
+			OnFileDragEnter: func() { s.dragActive.Set(true) },
+			OnFileDragLeave: func() { s.dragActive.Set(false) },
+			OnFileDrop:      s.handleFileDrop,
+			Style:           core.Style{Width: core.Pt(272), FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
+			StyleFunc: func() core.Style {
+				kit := workspaceui.ColorsOf(cx)
+				if s.dragActive.Get() {
+					return core.Style{Background: kit.Selected()}
+				}
+				return core.Style{Background: colors.Surface()}
+			},
+			Children: leftChildren,
+		}
+
+		detailHeader := core.View{
+			Style:     core.Style{Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceL), Gap: workspaceui.SpaceS},
+			StyleFunc: func() core.Style { return core.Style{Background: colors.Surface()} },
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(180), Gap: 2},
+							Children: []core.Node{
+								core.View{
+									Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS},
+									Children: []core.Node{
+										core.Text{Content: displayName, MaxLines: 1, Style: ui.TypeHeading},
+										ui.Badge{Text: slotBadgeText, Variant: ui.BadgeAccent},
+									},
+								},
+								core.Text{Content: pkgText, MaxLines: 1, Selectable: core.SelectableOn, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+							},
+						},
+						ui.Button{Text: "保存", Icon: lucide.BookmarkPlus, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: s.quickSavePreset},
+						ui.Button{Text: "预检", Icon: lucide.ScanSearch, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() {
+							s.launchTab.Set("compat")
+							s.runCompat()
+						}},
+						ui.Button{Text: "启动实例", Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: func() {
+							s.launchWithConfirm(s.currentLaunchOptions())
+						}},
+					},
+				},
+				core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS},
+					Children: []core.Node{
+						ui.Icon(lucide.Upload, 14, colors.Muted),
+						core.Input{
+							Label:       "APK / .apks / .xapk / splits 目录",
+							Placeholder: "输入或拖入 APK / .apks / .xapk / splits 目录路径",
+							Value:       s.apkPath.Get,
+							OnChange:    s.apkPath.Set,
+							OnSubmit:    func(string) { s.launchWithConfirm(s.currentLaunchOptions()) },
+							Style: core.Style{
+								FlexGrow:     1,
+								MinWidth:     core.Pt(180),
+								FontSize:     12,
+								Height:       core.Pt(28),
+								CornerRadius: ui.RadiusControl,
+								BorderWidth:  1,
+								Padding:      core.Symmetric(0, workspaceui.SpaceS),
+							},
+							StyleFunc: func() core.Style {
+								return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
+							},
+						},
+					},
+				},
+			},
+		}
+
+		detailCol := core.View{
+			Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
+			Children: []core.Node{
+				detailHeader,
+				hDivider(colors),
+				core.Scroll{
+					Style: ui.FillRest,
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{Padding: core.All(workspaceui.SpaceL), Gap: workspaceui.SpaceM},
+							Children: []core.Node{
+								pipelineStrip,
+								tabs,
+								tabBody,
+								core.Text{
+									Content:   "注：启动器自动注入 TMPDIR=/tmp 以规避 Alma scratch 目录导致的 NoClassDefFoundError。",
+									Style:     ui.TypeCaption,
+									StyleFunc: ui.Colored(colors.Muted),
+								},
+							},
+						},
+					},
+				},
+			},
+		}
+
+		return core.View{
+			Style:    core.Style{Direction: core.Row, FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
+			Children: []core.Node{masterCol, vDivider(colors), detailCol},
+		}
+	})
 }
 
 func compactInput(colors ui.Colors, label, placeholder string, val func() string, set func(string), minWidth core.Points) core.Node {
