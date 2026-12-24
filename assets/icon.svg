@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Crisp bright porcelain squircle for strong contrast on both Light and Dark Docks -->
+    <linearGradient id="bgLight" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="100%" stop-color="#E8EEF5"/>
+    </linearGradient>
+
+    <linearGradient id="bgEdge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#CBD5E1" stop-opacity="0.9"/>
+    </linearGradient>
+
+    <!-- High-contrast APK prism faces -->
+    <linearGradient id="topFace" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="leftFace" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#047857"/>
+      <stop offset="100%" stop-color="#064E3B"/>
+    </linearGradient>
+    <linearGradient id="rightFace" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1E3A8A"/>
+    </linearGradient>
+
+    <filter id="cubeShadow" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="28" stdDeviation="24" flood-color="#0F172A" flood-opacity="0.26"/>
+    </filter>
+  </defs>
+
+  <!-- Outer squircle -->
+  <rect x="96" y="96" width="832" height="832" rx="188" fill="url(#bgLight)"/>
+  <rect x="99" y="99" width="826" height="826" rx="185" fill="none" stroke="url(#bgEdge)" stroke-width="6"/>
+
+  <!-- Grounded isometric APK cube -->
+  <g filter="url(#cubeShadow)">
+    <!-- Top face -->
+    <polygon points="512,226 756,367 512,508 268,367" fill="url(#topFace)"/>
+    <!-- Left face -->
+    <polygon points="268,367 512,508 512,786 268,645" fill="url(#leftFace)"/>
+    <!-- Right face -->
+    <polygon points="756,367 512,508 512,786 756,645" fill="url(#rightFace)"/>
+    <!-- Crisp inner edges -->
+    <path d="M512,508 L512,786 M268,367 L512,508 L756,367"
+          fill="none" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="6" stroke-linejoin="round"/>
+  </g>
+
+  <!-- Android-inspired antennas on top face -->
+  <g stroke="#FFFFFF" stroke-width="14" stroke-linecap="round">
+    <line x1="452" y1="316" x2="424" y2="278"/>
+    <line x1="572" y1="316" x2="600" y2="278"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="468" cy="368" r="14"/>
+    <circle cx="556" cy="368" r="14"/>
+  </g>
+
+  <!-- Bold white play symbol on right face -->
+  <path d="M584,544 C584,530 600,521 612,529 L694,576 C706,583 706,601 694,608 L612,655 C600,663 584,654 584,640 Z"
+        fill="#FFFFFF"/>
+
+  <!-- High-contrast layered slot bars on left face -->
+  <g fill="#A7F3D0">
+    <polygon points="326,488 456,563 456,589 326,514"/>
+    <polygon points="326,548 456,623 456,649 326,574"/>
+    <polygon points="326,608 416,660 416,686 326,634"/>
+  </g>
+</svg>
