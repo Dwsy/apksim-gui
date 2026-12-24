@@ -489,8 +489,8 @@ func renderLaunchGeneralTab(cx *core.Scope, s *appState, colors ui.Colors) core.
 			ui.FormRow{
 				Icon:    lucide.Database,
 				Title:   "数据槽前缀 (--data-slots)",
-				Detail:  "隔离 app 数据、/sdcard、Settings 与 serial",
-				Control: compactInput(colors, "数据槽前缀", "例如 testslot", s.dataSlots.Get, s.dataSlots.Set, 220),
+				Detail:  "仅接受 [a-z][a-z0-9]{0,15}，生成 NAME-0/1…；留空使用 default / instance-N",
+				Control: compactInput(colors, "数据槽前缀", "例如 dev1（无连字符）", s.dataSlots.Get, s.dataSlots.Set, 220),
 			},
 			ui.FormRow{
 				Icon:    lucide.Hash,

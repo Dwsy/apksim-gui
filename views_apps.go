@@ -382,14 +382,51 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 
 	multiSection := ui.FormSection{
 		Title:  "快速多开",
-		Footer: "每个实例会独立分配数据槽（隔离 app 数据、/sdcard、Settings 与 serial）。",
+		Footer: "选择已有槽空间（NAME-0/1…）或填写新前缀（仅限 [a-z][a-z0-9]{0,15}）；留空使用 default / instance-N 默认槽池。",
 		Children: []core.Node{
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				prefixes := apksim.SlotPrefixesForPackage(s.slots.Get(), app.Package)
+				opts := []ui.Option[string]{
+					{Value: "", Label: "默认槽池 (default / instance-N)"},
+				}
+				cur := strings.TrimSpace(s.multiSlotPrefix.Get())
+				foundCur := cur == ""
+				for _, p := range prefixes {
+					opts = append(opts, ui.Option[string]{
+						Value: p,
+						Label: fmt.Sprintf("%s (%s-0, %s-1…)", p, p, p),
+					})
+					if p == cur {
+						foundCur = true
+					}
+				}
+				if !foundCur && cur != "" {
+					opts = append(opts, ui.Option[string]{
+						Value: cur,
+						Label: fmt.Sprintf("新建：%s", cur),
+					})
+				}
+				return ui.FormRow{
+					Icon:  lucide.Layers,
+					Title: "选择槽空间",
+					Control: core.View{
+						Style: core.Style{MinWidth: core.Pt(180), FlexGrow: 1},
+						Children: []core.Node{
+							ui.Select[string]{
+								Value:    s.multiSlotPrefix.Get,
+								OnChange: s.multiSlotPrefix.Set,
+								Options:  opts,
+							},
+						},
+					},
+				}
+			}),
 			ui.FormRow{
 				Icon:  lucide.Database,
-				Title: "数据槽前缀",
+				Title: "新建前缀",
 				Control: core.Input{
 					Label:       "多开数据槽前缀",
-					Placeholder: "留空自动 instance-N",
+					Placeholder: "小写字母/数字，如 dev1",
 					Value:       s.multiSlotPrefix.Get,
 					OnChange:    s.multiSlotPrefix.Set,
 					Style: core.Style{

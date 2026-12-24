@@ -102,7 +102,11 @@ func (o LaunchOptions) BuildArgs() ([]string, error) {
 		args = append(args, "--control", strings.TrimSpace(o.ControlMode))
 	}
 	if o.DataSlots != "" {
-		args = append(args, "--data-slots", strings.TrimSpace(o.DataSlots))
+		prefix := strings.TrimSpace(o.DataSlots)
+		if !IsValidSlotPrefix(prefix) {
+			return nil, fmt.Errorf("数据槽前缀 %q 无效：apksim --data-slots 仅接受 [a-z][a-z0-9]{0,15}（不含连字符或大写字母）", prefix)
+		}
+		args = append(args, "--data-slots", prefix)
 	}
 	if o.Fresh {
 		args = append(args, "--fresh")

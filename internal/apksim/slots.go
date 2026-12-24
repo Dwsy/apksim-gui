@@ -4,9 +4,57 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 )
+
+var slotPrefixRe = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
+
+func IsValidSlotPrefix(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	return trimmed == "" || slotPrefixRe.MatchString(trimmed)
+}
+
+func SlotPrefix(slotName string) string {
+	name := strings.TrimSpace(slotName)
+	if name == "" || name == "default" || strings.HasPrefix(name, "instance-") {
+		return ""
+	}
+	if idx := strings.LastIndexByte(name, '-'); idx > 0 && idx < len(name)-1 {
+		prefix := name[:idx]
+		suffix := name[idx+1:]
+		allDigits := true
+		for i := 0; i < len(suffix); i++ {
+			if suffix[i] < '0' || suffix[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits && slotPrefixRe.MatchString(prefix) {
+			return prefix
+		}
+	}
+	return ""
+}
+
+func SlotPrefixesForPackage(slots []SlotInfo, pkg string) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, sl := range slots {
+		if pkg != "" && sl.Package != pkg {
+			continue
+		}
+		p := SlotPrefix(sl.Name)
+		if p == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
 
 type SlotInfo struct {
 	Package        string
