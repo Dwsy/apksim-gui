@@ -100,6 +100,11 @@ go tool nsgo build
 └── assets/                 # Application icons
 ```
 
+## Related Projects
+
+- [`apksim`](https://github.com/aglose/apksim) — Android APK simulator and runtime CLI powering this GUI.
+- [`nsgo`](https://github.com/nsgo-dev/nsgo) — Native macOS desktop UI framework used to build `apksim-gui`.
+
 ## License
 
 No license file is currently specified.
