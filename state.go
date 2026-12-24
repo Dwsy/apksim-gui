@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/dengwenyu/apksim-gui/internal/apksim"
@@ -53,6 +54,14 @@ type confirmAction struct {
 	Run         func()
 }
 
+type dbSelectedCell struct {
+	RowIndex int
+	Column   string
+	Value    string
+	IsNull   bool
+	RowJSON  string
+}
+
 // sliceSignal 封装非 comparable 切片的响应式读写，通过单调递增版本号触发依赖重算。
 type sliceSignal[T any] struct {
 	mu    sync.Mutex
@@ -92,12 +101,28 @@ type appState struct {
 
 	section         *core.Signal[string]
 	instanceTab     *core.Signal[string]
+	sectionOn       atomic.Value
+	instanceTabOn   atomic.Value
+	instanceListWidth *core.Signal[core.Points]
+	perfMonitor     *core.Signal[bool]
+	perfMonitorOn   atomic.Bool
+	instanceNotes    map[string]string
+	instanceNotesVer *core.Signal[int]
+	noteDialogKey    *core.Signal[string]
+	noteDialogLabel  *core.Signal[string]
+	noteDialogText   *core.Signal[string]
 	launchSheetOpen *core.Signal[bool]
 	appearance      *core.Signal[core.Appearance]
+	uiLocale        *core.Signal[string]
 	search          *core.Signal[string]
 
 	instances    *sliceSignal[apksim.Instance]
 	selectedPID  *core.Signal[int]
+	instanceHistory    *sliceSignal[historyInstance]
+	instanceFilter     *core.Signal[string]
+	selectedHistoryKey *core.Signal[string]
+	seenInstMu         sync.Mutex
+	lastSeenInsts      map[int]apksim.Instance
 	apps         *sliceSignal[apksim.AppEntry]
 	appSearch    *core.Signal[string]
 	appsLoading  *core.Signal[bool]
@@ -110,12 +135,16 @@ type appState struct {
 	// Database inspector (read-only sqlite3)
 	slotsTab      *core.Signal[string]
 	databases     *sliceSignal[apksim.DatabaseInfo]
+	dbSearch      *core.Signal[string]
 	selectedDB    *core.Signal[string]
 	dbTables      *sliceSignal[string]
 	selectedTable *core.Signal[string]
 	dbSQL         *core.Signal[string]
 	dbResult      *core.Signal[*apksim.DBQueryResult]
 	dbError       *core.Signal[string]
+	dbSelectedCell *core.Signal[*dbSelectedCell]
+	dbColWidths    map[string]core.Points
+	dbColWidthsVer *core.Signal[int]
 
 	// Launch form signals
 	launchTab    *core.Signal[string]
@@ -208,6 +237,34 @@ type appState struct {
 const appearanceStorageKey = "appearance"
 const presetsStorageKey = "launch_presets"
 const serveConfigStorageKey = "serve_config"
+const instanceListWidthStorageKey = "instance_list_width"
+const perfMonitorStorageKey = "perf_monitor_enabled"
+const instanceHistoryStorageKey = "instance_history"
+const instanceNotesStorageKey = "instance_notes"
+const maxInstanceHistory = 30
+
+type historyInstance struct {
+	PID         int    `json:"pid"`
+	Package     string `json:"package"`
+	APK         string `json:"apk"`
+	APKName     string `json:"apkName"`
+	Slot        string `json:"slot"`
+	Device      string `json:"device"`
+	AdbSerial   string `json:"adbSerial"`
+	ControlPort int    `json:"controlPort"`
+	Uptime      string `json:"uptime"`
+	StoppedAt   string `json:"stoppedAt"`
+}
+
+func (h historyInstance) key() string {
+	return fmt.Sprintf("%d:%s", h.PID, h.StoppedAt)
+}
+
+const (
+	defaultInstanceListWidth core.Points = 292
+	minInstanceListWidth     core.Points = 240
+	maxInstanceListWidth     core.Points = 480
+)
 
 type savedServeConfig struct {
 	Port        string `json:"port"`
@@ -229,6 +286,33 @@ func newAppState(cx *core.Scope) *appState {
 		}
 	}
 	cx.SetAppearance(savedAppear)
+
+	savedLocale := detectSystemLocale()
+	if raw, ok := cx.Storage().GetItem(localeStorageKey); ok && strings.TrimSpace(raw) != "" {
+		savedLocale = normalizeLocale(raw)
+	}
+
+	savedListWidth := defaultInstanceListWidth
+	if raw, ok := cx.Storage().GetItem(instanceListWidthStorageKey); ok {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64); err == nil {
+			savedListWidth = clampInstanceListWidth(core.Points(v))
+		}
+	}
+
+	savedPerfMonitor := false
+	if raw, ok := cx.Storage().GetItem(perfMonitorStorageKey); ok {
+		savedPerfMonitor = strings.TrimSpace(raw) == "true"
+	}
+
+	var savedHistory []historyInstance
+	if raw, ok := cx.Storage().GetItem(instanceHistoryStorageKey); ok {
+		_ = json.Unmarshal([]byte(raw), &savedHistory)
+	}
+
+	savedNotes := map[string]string{}
+	if raw, ok := cx.Storage().GetItem(instanceNotesStorageKey); ok {
+		_ = json.Unmarshal([]byte(raw), &savedNotes)
+	}
 
 	var savedPresets []apksim.LaunchPreset
 	if raw, ok := cx.Storage().GetItem(presetsStorageKey); ok {
@@ -265,12 +349,24 @@ func newAppState(cx *core.Scope) *appState {
 		procs:         apksim.NewProcessManager(),
 		serve:         apksim.NewServeManager(),
 		section:         core.NewSignal(cx, navApps),
-		instanceTab:     core.NewSignal(cx, "logs"),
+		instanceTab:       core.NewSignal(cx, "overview"),
+		instanceListWidth: core.NewSignal(cx, savedListWidth),
+		perfMonitor:       core.NewSignal(cx, savedPerfMonitor),
+		instanceNotes:     savedNotes,
+		instanceNotesVer:  core.NewSignal(cx, 0),
+		noteDialogKey:     core.NewSignal(cx, ""),
+		noteDialogLabel:   core.NewSignal(cx, ""),
+		noteDialogText:    core.NewSignal(cx, ""),
 		launchSheetOpen: core.NewSignal(cx, false),
 		appearance:      core.NewSignal(cx, savedAppear),
+		uiLocale:        core.NewSignal(cx, savedLocale),
 		search:          core.NewSignal(cx, ""),
 		instances:     newSliceSignal(cx, []apksim.Instance{}),
 		selectedPID:   core.NewSignal(cx, 0),
+		instanceHistory:    newSliceSignal(cx, savedHistory),
+		instanceFilter:     core.NewSignal(cx, "all"),
+		selectedHistoryKey: core.NewSignal(cx, ""),
+		lastSeenInsts:      map[int]apksim.Instance{},
 		apps:          newSliceSignal(cx, []apksim.AppEntry{}),
 		appSearch:     core.NewSignal(cx, ""),
 		appsLoading:   core.NewSignal(cx, false),
@@ -281,12 +377,16 @@ func newAppState(cx *core.Scope) *appState {
 		selectedSlot:  core.NewSignal(cx, ""),
 		slotsTab:      core.NewSignal(cx, "db"),
 		databases:     newSliceSignal(cx, []apksim.DatabaseInfo{}),
+		dbSearch:      core.NewSignal(cx, ""),
 		selectedDB:    core.NewSignal(cx, ""),
 		dbTables:      newSliceSignal(cx, []string{}),
 		selectedTable: core.NewSignal(cx, ""),
 		dbSQL:         core.NewSignal(cx, ""),
 		dbResult:      core.NewSignal[*apksim.DBQueryResult](cx, nil),
 		dbError:       core.NewSignal(cx, ""),
+		dbSelectedCell: core.NewSignal[*dbSelectedCell](cx, nil),
+		dbColWidths:    map[string]core.Points{},
+		dbColWidthsVer: core.NewSignal(cx, 0),
 		launchTab:     core.NewSignal(cx, "general"),
 		presets:       newSliceSignal(cx, savedPresets),
 		presetName:    core.NewSignal(cx, ""),
@@ -357,6 +457,9 @@ func newAppState(cx *core.Scope) *appState {
 		notice:        core.NewSignal[*noticeMsg](cx, nil),
 		confirm:       core.NewSignal[*confirmAction](cx, nil),
 	}
+	s.perfMonitorOn.Store(savedPerfMonitor)
+	s.sectionOn.Store(navApps)
+	s.instanceTabOn.Store("overview")
 
 	pollCtx, pollCancel := context.WithCancel(context.Background())
 	cx.Cleanup(func() {
@@ -394,8 +497,254 @@ func (s *appState) setAppearance(a core.Appearance) {
 	_ = s.cx.Storage().SetItem(appearanceStorageKey, val)
 }
 
+func clampInstanceListWidth(w core.Points) core.Points {
+	if w < minInstanceListWidth {
+		return minInstanceListWidth
+	}
+	if w > maxInstanceListWidth {
+		return maxInstanceListWidth
+	}
+	return w
+}
+
+func (s *appState) setInstanceListWidth(w core.Points) {
+	clamped := clampInstanceListWidth(w)
+	s.instanceListWidth.Set(clamped)
+	_ = s.cx.Storage().SetItem(instanceListWidthStorageKey, strconv.FormatFloat(float64(clamped), 'f', 0, 64))
+}
+
+func (s *appState) setPerfMonitor(enabled bool) {
+	s.perfMonitor.Set(enabled)
+	s.perfMonitorOn.Store(enabled)
+	val := "false"
+	if enabled {
+		val = "true"
+	}
+	_ = s.cx.Storage().SetItem(perfMonitorStorageKey, val)
+	if enabled && s.shouldCollectMetrics() {
+		s.refresh()
+	}
+}
+
+func (s *appState) setSection(id string) {
+	s.section.Set(id)
+	s.sectionOn.Store(id)
+	if s.shouldCollectMetrics() {
+		s.refresh()
+	}
+}
+
+func (s *appState) setInstanceTab(tab string) {
+	s.instanceTab.Set(tab)
+	s.instanceTabOn.Store(tab)
+	if s.shouldCollectMetrics() {
+		s.refresh()
+	}
+}
+
+func (s *appState) shouldCollectMetrics() bool {
+	if !s.perfMonitorOn.Load() {
+		return false
+	}
+	sec, _ := s.sectionOn.Load().(string)
+	tab, _ := s.instanceTabOn.Load().(string)
+	return sec == navInstances && tab == "overview"
+}
+
+func instanceNoteKey(pkg, apkName, slot string) string {
+	id := strings.TrimSpace(pkg)
+	if id == "" {
+		id = strings.TrimSpace(apkName)
+	}
+	sl := strings.TrimSpace(slot)
+	if sl == "" {
+		sl = "default"
+	}
+	return id + ":" + sl
+}
+
+type instanceNoteEntry struct {
+	Key  string
+	Note string
+}
+
+func (s *appState) getInstanceNote(pkg, apkName, slot string) string {
+	_ = s.instanceNotesVer.Get()
+	return s.instanceNotes[instanceNoteKey(pkg, apkName, slot)]
+}
+
+func (s *appState) sortedInstanceNotes() []instanceNoteEntry {
+	_ = s.instanceNotesVer.Get()
+	out := make([]instanceNoteEntry, 0, len(s.instanceNotes))
+	for k, v := range s.instanceNotes {
+		if strings.TrimSpace(v) == "" {
+			continue
+		}
+		out = append(out, instanceNoteEntry{Key: k, Note: v})
+	}
+	// Simple insertion sort to keep deterministic order without extra imports.
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && out[j].Key < out[j-1].Key; j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+		}
+	}
+	return out
+}
+
+func (s *appState) persistInstanceNotes() {
+	if raw, err := json.Marshal(s.instanceNotes); err == nil {
+		_ = s.cx.Storage().SetItem(instanceNotesStorageKey, string(raw))
+	}
+	s.instanceNotesVer.Update(func(n int) int { return n + 1 })
+}
+
+func (s *appState) openNoteEditor(key, label string) {
+	s.noteDialogKey.Set(key)
+	s.noteDialogLabel.Set(label)
+	s.noteDialogText.Set(s.instanceNotes[key])
+}
+
+func (s *appState) saveNoteDialog() {
+	key := s.noteDialogKey.GetUntracked()
+	if key == "" {
+		return
+	}
+	text := strings.TrimSpace(s.noteDialogText.GetUntracked())
+	if text == "" {
+		delete(s.instanceNotes, key)
+	} else {
+		s.instanceNotes[key] = text
+	}
+	s.persistInstanceNotes()
+	s.noteDialogKey.Set("")
+	s.showNotice(ui.ToastSuccess, "已保存实例备注", key)
+}
+
+func (s *appState) deleteInstanceNote(key string) {
+	if _, ok := s.instanceNotes[key]; !ok {
+		return
+	}
+	delete(s.instanceNotes, key)
+	s.persistInstanceNotes()
+	s.showNotice(ui.ToastSuccess, "已删除实例备注", key)
+}
+
 func (s *appState) showNotice(kind ui.ToastType, title, detail string) {
 	s.notice.Set(&noticeMsg{Kind: kind, Title: title, Detail: detail})
+}
+
+func (s *appState) persistHistory(list []historyInstance) {
+	if len(list) > maxInstanceHistory {
+		list = list[:maxInstanceHistory]
+	}
+	if raw, err := json.Marshal(list); err == nil {
+		_ = s.cx.Storage().SetItem(instanceHistoryStorageKey, string(raw))
+	}
+	s.instanceHistory.Set(list)
+}
+
+func (s *appState) recordStoppedInstances(current []apksim.Instance) {
+	curMap := make(map[int]apksim.Instance, len(current))
+	for _, it := range current {
+		curMap[it.PID] = it
+	}
+	var stopped []historyInstance
+	nowStr := time.Now().Format("01-02 15:04")
+	s.seenInstMu.Lock()
+	for pid, prev := range s.lastSeenInsts {
+		if _, alive := curMap[pid]; !alive {
+			stopped = append(stopped, historyInstance{
+				PID:         prev.PID,
+				Package:     prev.Package,
+				APK:         prev.APK,
+				APKName:     prev.APKName,
+				Slot:        prev.Slot,
+				Device:      prev.Device,
+				AdbSerial:   prev.AdbSerial,
+				ControlPort: prev.ControlPort,
+				Uptime:      prev.Uptime,
+				StoppedAt:   nowStr,
+			})
+		}
+	}
+	s.lastSeenInsts = curMap
+	s.seenInstMu.Unlock()
+	if len(stopped) == 0 {
+		return
+	}
+	existing := s.instanceHistory.GetUntracked()
+	next := make([]historyInstance, 0, len(stopped)+len(existing))
+	next = append(next, stopped...)
+	next = append(next, existing...)
+	s.persistHistory(next)
+}
+
+func (s *appState) filteredHistory() []historyInstance {
+	q := strings.ToLower(strings.TrimSpace(s.search.Get()))
+	all := s.instanceHistory.Get()
+	if q == "" {
+		return all
+	}
+	var out []historyInstance
+	for _, h := range all {
+		hay := strings.ToLower(fmt.Sprintf("%d %s %s %s %s %s", h.PID, h.APKName, h.Package, h.Slot, h.Device, h.AdbSerial))
+		if strings.Contains(hay, q) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func (s *appState) selectedHistory() *historyInstance {
+	key := s.selectedHistoryKey.Get()
+	if key == "" {
+		return nil
+	}
+	for _, h := range s.instanceHistory.Get() {
+		if h.key() == key {
+			c := h
+			return &c
+		}
+	}
+	return nil
+}
+
+func (s *appState) selectHistoryItem(h historyInstance) {
+	s.selectedPID.Set(0)
+	s.selectedHistoryKey.Set(h.key())
+}
+
+func (s *appState) removeHistoryItem(key string) {
+	cur := s.instanceHistory.GetUntracked()
+	next := make([]historyInstance, 0, len(cur))
+	for _, h := range cur {
+		if h.key() != key {
+			next = append(next, h)
+		}
+	}
+	if s.selectedHistoryKey.GetUntracked() == key {
+		s.selectedHistoryKey.Set("")
+	}
+	s.persistHistory(next)
+}
+
+func (s *appState) clearHistory() {
+	s.selectedHistoryKey.Set("")
+	s.persistHistory([]historyInstance{})
+}
+
+func (s *appState) relaunchHistoryItem(h historyInstance) {
+	s.resetLaunchForm()
+	if h.APK != "" {
+		s.apkPath.Set(h.APK)
+	}
+	if h.Device != "" {
+		s.device.Set(h.Device)
+	}
+	if h.Slot != "" {
+		s.dataSlots.Set(apksim.SlotPrefix(h.Slot))
+	}
+	s.openLaunchSheet("general")
 }
 
 func (s *appState) persistPresets(list []apksim.LaunchPreset) {
@@ -592,12 +941,13 @@ func (s *appState) autoRefreshInstances(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			insts := apksim.ListInstances(s.env)
+			insts := apksim.ListInstancesWithMetrics(s.env, s.shouldCollectMetrics())
 			managed := s.procs.ManagedPIDs()
 			for i := range insts {
 				insts[i].Managed = managed[insts[i].PID]
 			}
 			s.cx.Post(func() {
+				s.recordStoppedInstances(insts)
 				prev := s.instances.GetUntracked()
 				if instancesSignature(prev) == instancesSignature(insts) {
 					return
@@ -616,7 +966,7 @@ func (s *appState) autoRefreshInstances(ctx context.Context) {
 						s.selectedPID.Set(0)
 					}
 				}
-				if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 {
+				if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 && s.selectedHistoryKey.GetUntracked() == "" {
 					s.selectedPID.Set(insts[0].PID)
 				}
 				s.ensureLogcatForSelected()
@@ -628,14 +978,15 @@ func (s *appState) autoRefreshInstances(ctx context.Context) {
 func instancesSignature(list []apksim.Instance) string {
 	var b strings.Builder
 	for _, it := range list {
-		fmt.Fprintf(&b, "%d:%s:%t:%d:%d:%s|", it.PID, it.Status, it.FirstFrame, it.AdbPort, it.ControlPort, it.Uptime)
+		fmt.Fprintf(&b, "%d:%s:%t:%d:%d:%s:%t:%.1f:%.0f|", it.PID, it.Status, it.FirstFrame, it.AdbPort, it.ControlPort, it.Uptime, it.HasMetrics, it.CPUPercent, it.MemoryMiB)
 	}
 	return b.String()
 }
 
 func (s *appState) refresh() {
+	collectMetrics := s.shouldCollectMetrics()
 	go func() {
-		insts := apksim.ListInstances(s.env)
+		insts := apksim.ListInstancesWithMetrics(s.env, collectMetrics)
 		slots := apksim.ListSlots(s.env)
 		dbs := apksim.ListDatabases(s.env)
 		managed := s.procs.ManagedPIDs()
@@ -643,6 +994,7 @@ func (s *appState) refresh() {
 			insts[i].Managed = managed[insts[i].PID]
 		}
 		s.cx.Post(func() {
+			s.recordStoppedInstances(insts)
 			s.instances.Set(insts)
 			s.slots.Set(slots)
 			s.databases.Set(dbs)
@@ -1048,8 +1400,8 @@ func (s *appState) startOne(opts apksim.LaunchOptions) {
 	s.updatePipeline(3, stepRunning, "等待首帧标记文件", "")
 	s.updatePipeline(4, stepRunning, "等待端口写入", "")
 	s.launchSheetOpen.Set(false)
-	s.section.Set(navInstances)
-	s.instanceTab.Set("logs")
+	s.setSection(navInstances)
+	s.setInstanceTab("logs")
 	hint := fmt.Sprintf("PID %d，已自动注入 TMPDIR=/tmp", mp.PID)
 	if opts.WindowMode == "" || opts.WindowMode == "canvas" {
 		hint += " · 请在 macOS 菜单栏 stack 图标点 Show 查看画面，或前往「流媒体服务」开启在线预览"
@@ -1210,6 +1562,7 @@ func (s *appState) appendLogSource(source, line string) {
 }
 
 func (s *appState) selectInstancePID(pid int) {
+	s.selectedHistoryKey.Set("")
 	if s.selectedPID.GetUntracked() == pid {
 		return
 	}
@@ -1414,6 +1767,7 @@ func (s *appState) selectDatabase(dbPath string) {
 	s.selectedTable.Set("")
 	s.dbResult.Set(nil)
 	s.dbError.Set("")
+	s.dbSelectedCell.Set(nil)
 	if strings.TrimSpace(dbPath) == "" {
 		return
 	}
@@ -1435,26 +1789,100 @@ func (s *appState) selectDatabase(dbPath string) {
 	}()
 }
 
-func (s *appState) openDatabaseForPackage(pkg, slot string) {
-	var matched *apksim.DatabaseInfo
-	if pkg != "" {
-		dbs := s.databases.GetUntracked()
-		for i := range dbs {
-			d := &dbs[i]
-			if d.Package != pkg {
-				continue
+func (s *appState) resolveInstancePackage(pkg, apkPath, apkName string) string {
+	if p := strings.TrimSpace(pkg); p != "" {
+		return p
+	}
+	apkPath = strings.TrimSpace(apkPath)
+	apkName = strings.TrimSpace(apkName)
+	if apkName == "" && apkPath != "" {
+		apkName = filepath.Base(apkPath)
+	}
+	if apps := s.apps.GetUntracked(); len(apps) > 0 {
+		for _, a := range apps {
+			if apkPath != "" && a.APKPath == apkPath && strings.TrimSpace(a.Package) != "" {
+				return strings.TrimSpace(a.Package)
 			}
-			if slot == "" || d.Slot == slot {
-				matched = d
-				break
+		}
+		if apkName != "" {
+			for _, a := range apps {
+				if strings.EqualFold(filepath.Base(a.APKPath), apkName) && strings.TrimSpace(a.Package) != "" {
+					return strings.TrimSpace(a.Package)
+				}
 			}
 		}
 	}
+	var uniquePkg string
+	for _, sl := range s.slots.GetUntracked() {
+		if !sl.InUse || strings.TrimSpace(sl.Package) == "" {
+			continue
+		}
+		p := strings.TrimSpace(sl.Package)
+		if uniquePkg == "" {
+			uniquePkg = p
+		} else if uniquePkg != p {
+			return ""
+		}
+	}
+	return uniquePkg
+}
+
+func (s *appState) openDatabaseForPackage(pkg, slot string) {
+	s.openDatabaseForTarget(pkg, slot, "", "")
+}
+
+func (s *appState) openDatabaseForTarget(pkg, slot, apkPath, apkName string) {
+	pkg = s.resolveInstancePackage(pkg, apkPath, apkName)
+	slot = strings.TrimSpace(slot)
+	dbs := s.databases.GetUntracked()
+
+	var matched *apksim.DatabaseInfo
+	if pkg != "" {
+		if slot != "" {
+			for i := range dbs {
+				if dbs[i].Package == pkg && dbs[i].Slot == slot {
+					matched = &dbs[i]
+					break
+				}
+			}
+			if matched == nil {
+				wantPrefix := apksim.SlotPrefix(slot)
+				if wantPrefix != "" {
+					for i := range dbs {
+						if dbs[i].Package == pkg && apksim.SlotPrefix(dbs[i].Slot) == wantPrefix {
+							matched = &dbs[i]
+							break
+						}
+					}
+				}
+			}
+		} else {
+			for i := range dbs {
+				if dbs[i].Package == pkg && dbs[i].Slot == "default" {
+					matched = &dbs[i]
+					break
+				}
+			}
+		}
+		if matched == nil {
+			for i := range dbs {
+				if dbs[i].Package == pkg {
+					matched = &dbs[i]
+					break
+				}
+			}
+		}
+	}
+
+	s.dbSearch.Set("")
 	if matched != nil {
 		s.selectDatabase(matched.Path)
 	} else {
 		s.selectDatabase("")
 		target := pkg
+		if target == "" {
+			target = strings.TrimSpace(apkName)
+		}
 		if target == "" {
 			target = "当前应用"
 		} else if slot != "" {
@@ -1474,6 +1902,7 @@ func (s *appState) selectDBTable(table string) {
 	s.selectedTable.Set(table)
 	s.dbSQL.Set(fmt.Sprintf(`SELECT * FROM "%s" LIMIT 50;`, strings.ReplaceAll(table, `"`, `""`)))
 	s.dbError.Set("")
+	s.dbSelectedCell.Set(nil)
 	go func() {
 		res, err := apksim.QueryTableRows(dbPath, table, 50)
 		s.cx.Post(func() {
@@ -1502,6 +1931,7 @@ func (s *appState) runDBSQL() {
 		return
 	}
 	s.dbError.Set("")
+	s.dbSelectedCell.Set(nil)
 	go func() {
 		res, err := apksim.RunReadOnlySQL(dbPath, query)
 		s.cx.Post(func() {
@@ -1513,6 +1943,28 @@ func (s *appState) runDBSQL() {
 			s.dbResult.Set(res)
 		})
 	}()
+}
+
+func (s *appState) getDBColWidth(col string, fallback core.Points) core.Points {
+	_ = s.dbColWidthsVer.Get()
+	if w, ok := s.dbColWidths[col]; ok && w >= 72 {
+		return w
+	}
+	return fallback
+}
+
+func (s *appState) setDBColWidth(col string, w core.Points) {
+	if w < 72 {
+		w = 72
+	}
+	if w > 720 {
+		w = 720
+	}
+	if cur, ok := s.dbColWidths[col]; ok && cur == w {
+		return
+	}
+	s.dbColWidths[col] = w
+	s.dbColWidthsVer.Update(func(n int) int { return n + 1 })
 }
 
 func (s *appState) runAdbAction(title string, fn func(serial string) (string, error)) {

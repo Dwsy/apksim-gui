@@ -1,8 +1,6 @@
 package main
 
 import (
-	"fmt"
-
 	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/base"
@@ -15,29 +13,37 @@ func Root(cx *core.Scope) core.Node {
 	_ = workspaceui.Apply(cx)
 	workspaceui.KeepWindow(cx, 680, 520)
 	s := newAppState(cx)
+	navigate := func(id string) {
+		s.launchSheetOpen.Set(false)
+		s.setSection(id)
+	}
+
+	cx.OnKey("mod+1", func() { navigate(navApps) })
+	cx.OnKey("mod+2", func() { navigate(navInstances) })
+	cx.OnKey("mod+3", func() { navigate(navMirror) })
+	cx.OnKey("mod+4", func() { navigate(navSlots) })
+	cx.OnKey("mod+5", func() { navigate(navSettings) })
+	cx.OnKey("mod+,", func() { navigate(navSettings) })
 
 	shell := workspaceui.Shell{
 		Brand:    "apksim",
 		Selected: s.section.Get,
-		Navigate: func(id string) {
-			s.launchSheetOpen.Set(false)
-			s.section.Set(id)
-		},
+		Navigate: navigate,
 		Sections: func() []ui.SidebarSection {
 			return []ui.SidebarSection{
 				{
-					Title: "工作台",
+					Title: s.tr("nav.section.workspace"),
 					Items: []ui.SidebarItem{
-						{ID: navApps, Text: "应用", Content: workspaceui.NavLabel{Icon: lucide.LayoutGrid, Text: "应用", Count: len(s.apps.Get())}},
-						{ID: navInstances, Text: "实例", Content: workspaceui.NavLabel{Icon: lucide.Layers, Text: "实例", Count: len(s.instances.Get()), Unread: len(s.instances.Get()) > 0}},
-						{ID: navMirror, Text: "流媒体服务", Content: workspaceui.NavLabel{Icon: lucide.Server, Text: "流媒体服务", Unread: s.serveRunning.Get()}},
+						{ID: navApps, Text: s.tr("nav.apps"), Content: workspaceui.NavLabel{Icon: lucide.LayoutGrid, Text: s.tr("nav.apps"), Count: len(s.apps.Get())}},
+						{ID: navInstances, Text: s.tr("nav.instances"), Content: workspaceui.NavLabel{Icon: lucide.Layers, Text: s.tr("nav.instances"), Count: len(s.instances.Get()), Unread: len(s.instances.Get()) > 0}},
+						{ID: navMirror, Text: s.tr("nav.mirror"), Content: workspaceui.NavLabel{Icon: lucide.Server, Text: s.tr("nav.mirror"), Unread: s.serveRunning.Get()}},
 					},
 				},
 				{
-					Title: "系统",
+					Title: s.tr("nav.section.system"),
 					Items: []ui.SidebarItem{
-						{ID: navSlots, Text: "数据槽", Content: workspaceui.NavLabel{Icon: lucide.Database, Text: "数据槽", Count: len(s.slots.Get()) + len(s.databases.Get())}},
-						{ID: navSettings, Text: "设置", Content: workspaceui.NavLabel{Icon: lucide.Settings, Text: "设置"}},
+						{ID: navSlots, Text: s.tr("nav.slots"), Content: workspaceui.NavLabel{Icon: lucide.Database, Text: s.tr("nav.slots"), Count: len(s.slots.Get()) + len(s.databases.Get())}},
+						{ID: navSettings, Text: s.tr("nav.settings"), Content: workspaceui.NavLabel{Icon: lucide.Settings, Text: s.tr("nav.settings")}},
 					},
 				},
 			}
@@ -50,9 +56,9 @@ func Root(cx *core.Scope) core.Node {
 						return s.env.Version
 					}
 					if s.env.ApksimPath == "" {
-						return "未检测到 apksim"
+						return s.tr("status.apksim_missing")
 					}
-					return "apksim 就绪"
+					return s.tr("status.apksim_ready")
 				},
 			},
 		},
@@ -67,7 +73,7 @@ func Root(cx *core.Scope) core.Node {
 				When: s.launchSheetOpen.Get,
 				Then: func(*core.Scope) core.Node {
 					return ui.Button{
-						Text:    "返回",
+						Text:    s.tr("action.back"),
 						Icon:    lucide.ArrowLeft,
 						Size:    ui.SizeSmall,
 						Variant: ui.ButtonSecondary,
@@ -79,7 +85,7 @@ func Root(cx *core.Scope) core.Node {
 				When: func() bool { return !s.launchSheetOpen.Get() },
 				Then: func(*core.Scope) core.Node {
 					return ui.Button{
-						Text:    "导入 APK",
+						Text:    s.tr("action.import_apk"),
 						Icon:    lucide.Plus,
 						Size:    ui.SizeSmall,
 						Variant: ui.ButtonPrimary,
@@ -88,7 +94,7 @@ func Root(cx *core.Scope) core.Node {
 				},
 			},
 			ui.IconButton{
-				Label:   "刷新实例与数据槽",
+				Label:   s.tr("action.refresh"),
 				Icon:    lucide.RefreshCw,
 				OnPress: s.refresh,
 			},
@@ -96,7 +102,7 @@ func Root(cx *core.Scope) core.Node {
 				When: func() bool { return s.selectedInstance() != nil },
 				Then: func(*core.Scope) core.Node {
 					return ui.IconButton{
-						Label: "停止当前选中实例",
+						Label: s.tr("action.stop_selected"),
 						Icon:  lucide.Square,
 						OnPress: func() {
 							if inst := s.selectedInstance(); inst != nil {
@@ -109,7 +115,7 @@ func Root(cx *core.Scope) core.Node {
 		},
 		Inspector: &workspaceui.Inspector{
 			Icon:  lucide.PanelRight,
-			Title: "详情与多开",
+			Title: s.tr("inspector.apps_title"),
 			Open:  true,
 			Available: func() bool {
 				return !s.launchSheetOpen.Get() && s.section.Get() == navApps && s.selectedApp() != nil
@@ -176,13 +182,13 @@ func Root(cx *core.Scope) core.Node {
 		},
 		StyleFunc: workspaceui.DialogPanel(cx),
 		Actions: []ui.AlertAction{
-			{Text: "取消", Variant: ui.ButtonSecondary, Role: core.AlertCancel},
+			{Text: s.tr("action.cancel"), Variant: ui.ButtonSecondary, Role: core.AlertCancel},
 			{
 				TextFunc: func() string {
 					if c := s.confirm.Get(); c != nil && c.ActionLabel != "" {
 						return c.ActionLabel
 					}
-					return "确认"
+					return s.tr("action.confirm")
 				},
 				Variant: ui.ButtonDanger,
 				Role:    core.AlertDestructive,
@@ -215,10 +221,53 @@ func Root(cx *core.Scope) core.Node {
 					workspaceui.Banner{
 						Tone: workspaceui.Accent,
 						Icon: lucide.Upload,
-						Text: "松开以打开启动配置并执行 compat 预检",
+						Text: s.tr("drop.overlay"),
 					},
 				},
 			}
+		},
+	}
+
+	noteDialogNode := ui.Dialog{
+		Open: func() bool { return s.noteDialogKey.Get() != "" },
+		OnOpenChange: func(open bool, _ base.Reason) {
+			if !open {
+				s.noteDialogKey.Set("")
+			}
+		},
+		OnConfirm: s.saveNoteDialog,
+		TitleFunc: func() string {
+			return s.tr("note.dialog.title")
+		},
+		DescriptionFunc: func() string {
+			if lbl := s.noteDialogLabel.Get(); lbl != "" {
+				return lbl
+			}
+			return s.noteDialogKey.Get()
+		},
+		StyleFunc: workspaceui.DialogPanel(cx),
+		Children: []core.Node{
+			core.Input{
+				Label:       s.tr("note.dialog.label"),
+				Placeholder: s.tr("note.dialog.placeholder"),
+				Value:       s.noteDialogText.Get,
+				OnChange:    s.noteDialogText.Set,
+				OnSubmit:    func(string) { s.saveNoteDialog() },
+				Style: core.Style{
+					Height:       core.Pt(ui.ButtonHeight),
+					CornerRadius: ui.RadiusControl,
+					BorderWidth:  1,
+					Padding:      core.Symmetric(0, workspaceui.SpaceS),
+				},
+				StyleFunc: func() core.Style {
+					colors := ui.ColorsOf(cx)
+					return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
+				},
+			},
+		},
+		Footer: []core.Node{
+			ui.Button{Text: s.tr("action.cancel"), Variant: ui.ButtonSecondary, OnPress: func() { s.noteDialogKey.Set("") }},
+			ui.Button{Text: s.tr("action.save_note"), Variant: ui.ButtonPrimary, OnPress: s.saveNoteDialog},
 		},
 	}
 
@@ -231,7 +280,7 @@ func Root(cx *core.Scope) core.Node {
 			dropOverlay,
 			core.View{
 				Style:    core.Style{FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
-				Children: []core.Node{workspaceui.Frame(shell, noticeNode, confirmNode)},
+				Children: []core.Node{workspaceui.Frame(shell, noticeNode, confirmNode, noteDialogNode)},
 			},
 		},
 	}
@@ -246,22 +295,22 @@ func connectionTone(ok bool) workspaceui.Tone {
 
 func sectionTitle(s *appState) string {
 	if s.launchSheetOpen.Get() {
-		return "启动配置与预检"
+		return s.tr("title.launch")
 	}
 	switch s.section.Get() {
 	case navInstances:
 		if inst := s.selectedInstance(); inst != nil {
-			return fmt.Sprintf("实例 · PID %d (%s)", inst.PID, inst.APKName)
+			return s.trf("title.instance_detail", inst.PID, inst.APKName)
 		}
-		return "实例工作台"
+		return s.tr("title.instances")
 	case navMirror:
-		return "流媒体服务"
+		return s.tr("title.mirror")
 	case navSlots:
-		return "数据槽"
+		return s.tr("title.slots")
 	case navSettings:
-		return "环境与外观设置"
+		return s.tr("title.settings")
 	default:
-		return "应用管理"
+		return s.tr("title.apps")
 	}
 }
 
