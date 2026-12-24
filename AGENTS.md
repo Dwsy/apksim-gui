@@ -62,6 +62,6 @@ go test -v ./internal/apksim -run TestDatabaseInspectorReadOnly
 
 ## 5. Current Information Architecture (3+2, Completed)
 
-- **工作台**: `应用` (default) / `实例` (Master-Detail aggregating startup pipeline strip when starting/failed, `日志` [default plain-text selectable], `控制` [ADB control locked to selected instance], `控制口`, `概览`) / `流媒体服务` (`apksim serve`).
+- **工作台**: `应用` (default) / `实例` (Master-Detail aggregating startup pipeline strip when starting/failed, `日志` [default plain-text selectable], `控制` [TCP control-port console + ADB control locked to selected instance], `概览` [KPI strip + two-column key-value cards]) / `流媒体服务` (`apksim serve`).
 - **系统**: `数据槽` (including `数据库检查` read-only SQLite inspector) / `设置`.
 - **`启动配置与预检` Sheet**: Modal view toggled by `launchSheetOpen` (triggered by top-bar `导入 APK`, APK drag-and-drop, or app card `配置`/`预检`). Launching closes the sheet and focuses `实例 → 日志`.

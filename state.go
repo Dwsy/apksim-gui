@@ -814,7 +814,12 @@ func (s *appState) buildAppLaunchOptions(app apksim.AppEntry) apksim.LaunchOptio
 
 func (s *appState) launchNewAppInstance(app apksim.AppEntry, slotPrefix string, fresh bool) {
 	opts := s.buildAppLaunchOptions(app)
-	if trimmed := strings.TrimSpace(slotPrefix); trimmed != "" {
+	trimmed := strings.TrimSpace(slotPrefix)
+	if trimmed != "" {
+		if !apksim.IsValidSlotPrefix(trimmed) {
+			s.showNotice(ui.ToastWarning, "数据槽前缀无效", "请使用小写字母开头、仅含 [a-z0-9] 且长度 1-16 的名称（例如 dev1），不要包含连字符。")
+			return
+		}
 		opts.DataSlots = trimmed
 	}
 	opts.Fresh = fresh
@@ -827,12 +832,16 @@ func (s *appState) launchNewAppInstance(app apksim.AppEntry, slotPrefix string, 
 
 func (s *appState) launchAppInSlot(app apksim.AppEntry, slot apksim.SlotInfo) {
 	opts := s.buildAppLaunchOptions(app)
-	opts.DataSlots = slot.Name
+	prefix := apksim.SlotPrefix(slot.Name)
+	opts.DataSlots = prefix
 	opts.Fresh = false
 	s.apkPath.Set(opts.APK)
 	s.activity.Set(opts.Activity)
 	s.dataSlots.Set(opts.DataSlots)
 	s.fresh.Set(false)
+	if prefix == "" && slot.Name != "" && slot.Name != "default" && !strings.HasPrefix(slot.Name, "instance-") {
+		s.showNotice(ui.ToastInfo, "使用默认槽池启动", fmt.Sprintf("槽名 %s 不符合 --data-slots 前缀规则，已改用默认槽池。", slot.Name))
+	}
 	s.launchWithConfirm(opts)
 }
 
@@ -1081,6 +1090,10 @@ func (s *appState) pollStartup(pid int) {
 	}
 	s.cx.Post(func() {
 		s.updatePipeline(3, stepFailed, "首帧等待超时", "请检查 logcat 或 --timeout / 兼容性报告")
+		steps := s.pipeline.GetUntracked()
+		if len(steps) > 4 && steps[4].State == stepRunning {
+			s.updatePipeline(4, stepSkipped, "已跳过（首帧超时）", "")
+		}
 		s.refresh()
 	})
 }

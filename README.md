@@ -10,9 +10,8 @@ A native macOS desktop GUI for `apksim` built with **NSGo `v0.7.0`** and a vendo
 - **Instance Workbench (`实例`)**: Master-detail view for running instances with:
   - Live 5-step startup pipeline strip while an instance is starting, waiting for its first frame, or failing.
   - Logcat & process/control-port log viewer defaulting to selectable plain-text mode with an optional columns view (`纯文本` / `分列`), source/level/text filtering, and full-buffer copy (up to 1,500 entries in memory).
-  - ADB control panel scoped to the selected instance (navigation keys, text input, deep links, file push to `/sdcard/`, force-stop, clear data, and argument-array shell runner).
-  - TCP control-port command console (`ping`, `nodes`, `ui tree`, `activity`, `gaps`, `/tmp` screenshot preview, safe `quit`).
-  - Overview tab with runtime metadata, ports, diagnostic copy, and quick jump actions.
+  - Unified control tab (`控制`) combining the TCP control-port command console (`ping`, `nodes`, `ui tree`, `activity`, `gaps`, `/tmp` screenshot preview, safe `quit`) and the ADB control panel scoped to the selected instance (navigation keys, text input, deep links, file push to `/sdcard/`, force-stop, clear data, and argument-array shell runner).
+  - Overview tab (`概览`) with a compact KPI summary strip, two-column key-value cards for runtime info and debug ports, and quick actions.
 - **Streaming Server (`流媒体服务`)**: Configure, persist, start/stop, and open `apksim serve` (`--port`, `--codec`, `--bitrate`, `--quality`, `--allow-logcat`).
 - **Data Slots & SQLite Inspector (`数据槽`)**:
   - Browse isolated data slots, inspect lock/usage state, reveal in Finder, copy path, and safely delete unused slots.

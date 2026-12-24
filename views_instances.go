@@ -209,7 +209,7 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 						Size:    ui.SizeSmall,
 						Variant: ui.ButtonSecondary,
 						OnPress: func() {
-							s.instanceTab.Set("port")
+							s.instanceTab.Set("control")
 							s.takeShot()
 						},
 					},
@@ -226,7 +226,7 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 				Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceM},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Width: core.Pt(264), FlexShrink: core.Shrink(0)},
+						Style: core.Style{MinWidth: core.Pt(196), FlexShrink: core.Shrink(0)},
 						Children: []core.Node{
 							ui.Tabs[string]{
 								Variant:  ui.TabsSegmented,
@@ -238,7 +238,6 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 								Options: []ui.Option[string]{
 									{Value: "logs", Label: "日志"},
 									{Value: "control", Label: "控制"},
-									{Value: "port", Label: "控制口"},
 									{Value: "overview", Label: "概览"},
 								},
 							},
@@ -258,23 +257,16 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 
 	tabBody := core.Dynamic(func(cx *core.Scope) core.Node {
 		switch s.instanceTab.Get() {
-		case "control":
+		case "control", "port":
 			return core.Scroll{
 				Style: ui.FillRest,
 				Children: []core.Node{
 					core.View{
-						Style:    core.Style{Padding: core.All(workspaceui.SpaceL)},
-						Children: []core.Node{renderAdbControlTab(cx, s, colors)},
-					},
-				},
-			}
-		case "port":
-			return core.Scroll{
-				Style: ui.FillRest,
-				Children: []core.Node{
-					core.View{
-						Style:    core.Style{Padding: core.All(workspaceui.SpaceL)},
-						Children: []core.Node{renderControlPanel(cx, s, colors)},
+						Style: core.Style{Padding: core.All(workspaceui.SpaceL), Gap: workspaceui.SpaceM},
+						Children: []core.Node{
+							renderControlPanel(cx, s, colors),
+							renderAdbControlTab(cx, s, colors),
+						},
 					},
 				},
 			}
@@ -313,36 +305,144 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 }
 
 func renderInstanceOverview(cx *core.Scope, s *appState, it apksim.Instance) core.Node {
-	val := func(v string) func() string {
+	colors := ui.ColorsOf(cx)
+	val := func(v string) string {
 		if v == "" {
-			v = "—"
+			return "—"
 		}
-		return func() string { return v }
+		return v
 	}
-	portVal := func(p int) func() string {
+	portVal := func(p int) string {
 		if p <= 0 {
-			return func() string { return "未开启" }
+			return "未开启"
 		}
-		return func() string { return strconv.Itoa(p) }
+		return strconv.Itoa(p)
 	}
 
-	children := []core.Node{
-		workspaceui.InspectorGroup("运行信息",
-			workspaceui.InspectorRow("PID", val(strconv.Itoa(it.PID))),
-			workspaceui.InspectorRow("状态", val(it.Status)),
-			workspaceui.InspectorRow("APK", val(it.APKName)),
-			workspaceui.InspectorRow("包名", val(it.Package)),
-			workspaceui.InspectorRow("数据槽", val(it.Slot)),
-			workspaceui.InspectorRow("设备规格", val(it.Device)),
-			workspaceui.InspectorRow("Owner 标签", val(it.Owner)),
-			workspaceui.InspectorRow("运行时长", val(it.Uptime)),
-		),
-		workspaceui.InspectorGroup("调试端口",
-			workspaceui.InspectorRow("adb 端口", portVal(it.AdbPort)),
-			workspaceui.InspectorRow("adb serial", val(it.AdbSerial)),
-			workspaceui.InspectorRow("control 端口", portVal(it.ControlPort)),
-		),
-		workspaceui.InspectorGroup("配置与快捷操作",
+	statCard := func(label, value, sub string, accent func() core.Color) core.Node {
+		return core.View{
+			Style: core.Style{
+				FlexGrow:     1,
+				MinWidth:     core.Pt(148),
+				Padding:      core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
+				Gap:          2,
+				CornerRadius: ui.RadiusCard,
+				BorderWidth:  1,
+			},
+			StyleFunc: func() core.Style {
+				return core.Style{Background: colors.Raised(), BorderColor: colors.Border()}
+			},
+			Children: []core.Node{
+				core.Text{Content: label, MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+				core.Text{Content: value, MaxLines: 1, Selectable: core.SelectableOn, Style: ui.TypeHeading, StyleFunc: ui.Colored(accent)},
+				core.Text{Content: sub, MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+			},
+		}
+	}
+
+	kvRow := func(label, value string, trailing core.Node) core.Node {
+		rowChildren := []core.Node{
+			core.Text{Content: label, MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{Width: core.Pt(88), FlexShrink: core.Shrink(0)}), StyleFunc: ui.Colored(colors.Muted)},
+			core.Text{Content: value, MaxLines: 1, Selectable: core.SelectableOn, Style: ui.TypeBody.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})},
+		}
+		if trailing != nil {
+			rowChildren = append(rowChildren, trailing)
+		}
+		return core.View{
+			Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(7, workspaceui.SpaceM)},
+			Children: rowChildren,
+		}
+	}
+
+	kvCard := func(title string, rows ...core.Node) core.Node {
+		body := make([]core.Node, 0, len(rows)*2)
+		for i, r := range rows {
+			if i > 0 {
+				body = append(body, hDivider(colors))
+			}
+			body = append(body, r)
+		}
+		return core.View{
+			Style: core.Style{
+				FlexGrow:     1,
+				MinWidth:     core.Pt(260),
+				CornerRadius: ui.RadiusCard,
+				BorderWidth:  1,
+			},
+			StyleFunc: func() core.Style {
+				return core.Style{Background: colors.Raised(), BorderColor: colors.Border()}
+			},
+			Children: []core.Node{
+				core.View{
+					Style:    core.Style{Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
+					Children: []core.Node{core.Text{Content: title, Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)}},
+				},
+				hDivider(colors),
+				core.View{Style: core.Style{Gap: 0}, Children: body},
+			},
+		}
+	}
+
+	statusTint := colors.Warn
+	frameSub := "等待首帧"
+	if it.FirstFrame {
+		statusTint = colors.Up
+		frameSub = "首帧已就绪"
+	}
+
+	portsSummary := "未开启"
+	if it.AdbPort > 0 || it.ControlPort > 0 {
+		portsSummary = fmt.Sprintf("adb:%d / ctrl:%d", it.AdbPort, it.ControlPort)
+	}
+
+	kpiRow := core.View{
+		Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceS},
+		Children: []core.Node{
+			statCard("进程 PID", strconv.Itoa(it.PID), val(it.Status)+" · "+frameSub, statusTint),
+			statCard("运行时长", val(it.Uptime), "Owner: "+val(it.Owner), colors.Text),
+			statCard("设备规格", val(it.Device), "槽: "+val(it.Slot), colors.Text),
+			statCard("调试通道", val(it.AdbSerial), portsSummary, colors.Accent),
+		},
+	}
+
+	var serialCopy core.Node
+	if it.AdbSerial != "" {
+		serialCopy = ui.IconButton{
+			Label: "复制 adb serial",
+			Icon:  lucide.Copy,
+			OnPress: func() {
+				cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(it.AdbSerial)}}}})
+				s.showNotice(ui.ToastSuccess, "已复制 adb serial", it.AdbSerial)
+			},
+		}
+	}
+
+	infoCard := kvCard("运行信息",
+		kvRow("APK 文件", val(it.APKName), nil),
+		kvRow("应用包名", val(it.Package), nil),
+		kvRow("数据槽", val(it.Slot), nil),
+		kvRow("Owner", val(it.Owner), nil),
+	)
+
+	portCard := kvCard("调试端口与连接",
+		kvRow("adb 端口", portVal(it.AdbPort), nil),
+		kvRow("adb serial", val(it.AdbSerial), serialCopy),
+		kvRow("control 端口", portVal(it.ControlPort), nil),
+		kvRow("运行状态", val(it.Status), nil),
+	)
+
+	actionCard := core.View{
+		Style: core.Style{
+			Padding:      core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
+			Gap:          workspaceui.SpaceS,
+			CornerRadius: ui.RadiusCard,
+			BorderWidth:  1,
+		},
+		StyleFunc: func() core.Style {
+			return core.Style{Background: colors.Raised(), BorderColor: colors.Border()}
+		},
+		Children: []core.Node{
+			core.Text{Content: "快捷操作", Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)},
 			core.View{
 				Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceS},
 				Children: []core.Node{
@@ -355,7 +455,7 @@ func renderInstanceOverview(cx *core.Scope, s *appState, it apksim.Instance) cor
 							s.device.Set(it.Device)
 						}
 						if it.Slot != "" {
-							s.dataSlots.Set(it.Slot)
+							s.dataSlots.Set(apksim.SlotPrefix(it.Slot))
 						}
 						s.openLaunchSheet("general")
 					}},
@@ -368,7 +468,7 @@ func renderInstanceOverview(cx *core.Scope, s *appState, it apksim.Instance) cor
 							s.device.Set(it.Device)
 						}
 						if it.Slot != "" {
-							s.dataSlots.Set(it.Slot)
+							s.dataSlots.Set(apksim.SlotPrefix(it.Slot))
 						}
 						s.openLaunchSheet("advanced")
 					}},
@@ -376,7 +476,7 @@ func renderInstanceOverview(cx *core.Scope, s *appState, it apksim.Instance) cor
 						s.openDatabaseForPackage(it.Package, it.Slot)
 					}},
 					ui.Button{Text: "控制口 ping", Icon: lucide.Activity, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() {
-						s.instanceTab.Set("port")
+						s.instanceTab.Set("control")
 						s.sendControlCommand("ping")
 					}},
 					ui.Button{Text: "复制诊断信息", Icon: lucide.Copy, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() {
@@ -389,11 +489,23 @@ func renderInstanceOverview(cx *core.Scope, s *appState, it apksim.Instance) cor
 					}},
 				},
 			},
-		),
+		},
+	}
+
+	children := []core.Node{
+		kpiRow,
+		core.View{
+			Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceM},
+			Children: []core.Node{infoCard, portCard},
+		},
+		actionCard,
 	}
 	if it.KnownGaps != "" {
-		children = append(children, workspaceui.InspectorGroup("已知能力边界",
-			core.Text{Content: it.KnownGaps, Selectable: core.SelectableOn, Style: ui.TypeCaption},
+		children = append(children, kvCard("已知能力边界",
+			core.View{
+				Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
+				Children: []core.Node{core.Text{Content: it.KnownGaps, Selectable: core.SelectableOn, Style: ui.TypeCaption}},
+			},
 		))
 	}
 
@@ -401,7 +513,7 @@ func renderInstanceOverview(cx *core.Scope, s *appState, it apksim.Instance) cor
 		Style: ui.FillRest,
 		Children: []core.Node{
 			core.View{
-				Style:    core.Style{Padding: core.All(workspaceui.SpaceL), Gap: workspaceui.SpaceL},
+				Style:    core.Style{Padding: core.All(workspaceui.SpaceL), Gap: workspaceui.SpaceM},
 				Children: children,
 			},
 		},
