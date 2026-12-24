@@ -2,6 +2,7 @@ package apksim
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -169,6 +170,32 @@ func TestListInstancesReadsTmpDir(t *testing.T) {
 	got := list[0]
 	if got.ControlPort != 7400 || got.AdbPort != 5555 || got.AdbSerial != "emulator-5554" || !got.FirstFrame || got.APKName != "app.apk" {
 		t.Fatalf("unexpected instance: %+v", got)
+	}
+}
+
+func TestParseAndCollectProcessMetrics(t *testing.T) {
+	sample := "  1234   12.5 524288\n5678 0.3 102400\nbad line\n999 x 123\n"
+	parsed := ParseProcessMetrics(sample)
+	if len(parsed) != 2 {
+		t.Fatalf("expected 2 parsed rows, got %d: %+v", len(parsed), parsed)
+	}
+	if parsed[1234].CPUPercent != 12.5 || parsed[1234].MemoryMiB != 512.0 {
+		t.Fatalf("unexpected metrics for 1234: %+v", parsed[1234])
+	}
+	if parsed[5678].CPUPercent != 0.3 || parsed[5678].MemoryMiB != 100.0 {
+		t.Fatalf("unexpected metrics for 5678: %+v", parsed[5678])
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	selfPID := os.Getpid()
+	live := collectProcessMetrics(ctx, []int{selfPID})
+	m, ok := live[selfPID]
+	if !ok {
+		t.Fatalf("expected metrics for current pid %d, got %+v", selfPID, live)
+	}
+	if m.MemoryMiB <= 0 {
+		t.Fatalf("expected positive memory usage, got %+v", m)
 	}
 }
 

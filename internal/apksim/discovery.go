@@ -42,6 +42,14 @@ type Instance struct {
 	KnownGaps   string
 	Status      string
 	Managed     bool
+	CPUPercent  float64
+	MemoryMiB   float64
+	HasMetrics  bool
+}
+
+type ProcessMetrics struct {
+	CPUPercent float64
+	MemoryMiB  float64
 }
 
 func DiscoverEnv() EnvInfo {
@@ -121,6 +129,10 @@ func withTMPDIR(env []string) []string {
 }
 
 func ListInstances(env EnvInfo) []Instance {
+	return ListInstancesWithMetrics(env, false)
+}
+
+func ListInstancesWithMetrics(env EnvInfo, collectMetrics bool) []Instance {
 	tmpDir := filepath.Join(env.StateDir, "tmp")
 	entries, err := os.ReadDir(tmpDir)
 	if err != nil {
@@ -204,7 +216,71 @@ func ListInstances(env EnvInfo) []Instance {
 	}
 
 	sort.Slice(list, func(i, j int) bool { return list[i].PID < list[j].PID })
+	if collectMetrics && len(list) > 0 {
+		pids := make([]int, len(list))
+		for i := range list {
+			pids[i] = list[i].PID
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		metrics := collectProcessMetrics(ctx, pids)
+		cancel()
+		for i := range list {
+			if m, ok := metrics[list[i].PID]; ok {
+				list[i].CPUPercent = m.CPUPercent
+				list[i].MemoryMiB = m.MemoryMiB
+				list[i].HasMetrics = true
+			}
+		}
+	}
 	return list
+}
+
+func ParseProcessMetrics(output string) map[int]ProcessMetrics {
+	out := map[int]ProcessMetrics{}
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || pid <= 0 {
+			continue
+		}
+		cpu, err := strconv.ParseFloat(fields[1], 64)
+		if err != nil {
+			continue
+		}
+		rssKiB, err := strconv.ParseFloat(fields[2], 64)
+		if err != nil {
+			continue
+		}
+		out[pid] = ProcessMetrics{
+			CPUPercent: cpu,
+			MemoryMiB:  rssKiB / 1024.0,
+		}
+	}
+	return out
+}
+
+func collectProcessMetrics(ctx context.Context, pids []int) map[int]ProcessMetrics {
+	if len(pids) == 0 {
+		return nil
+	}
+	pidStrs := make([]string, 0, len(pids))
+	for _, pid := range pids {
+		if pid > 0 {
+			pidStrs = append(pidStrs, strconv.Itoa(pid))
+		}
+	}
+	if len(pidStrs) == 0 {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, "ps", "-o", "pid=,pcpu=,rss=", "-p", strings.Join(pidStrs, ","))
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	return ParseProcessMetrics(string(out))
 }
 
 func processAlive(pid int) bool {
