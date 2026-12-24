@@ -76,3 +76,27 @@ func TestI18nNormalizeAndFallback(t *testing.T) {
 		t.Errorf("fallback for missing key = %q, want nonexistent.key", got)
 	}
 }
+
+func TestI18nPhraseParity(t *testing.T) {
+	for zh, en := range phraseEn {
+		if zh == "" {
+			t.Errorf("empty zh key in phraseEn")
+		}
+		if en == "" {
+			t.Errorf("empty en translation for phrase %q", zh)
+			continue
+		}
+		zv := extractVerbs(zh)
+		ev := extractVerbs(en)
+		if len(zv) != len(ev) {
+			t.Errorf("phrase verb count mismatch for %q: zh=%v en=%v", zh, zv, ev)
+			continue
+		}
+		for i := range zv {
+			if zv[i] != ev[i] {
+				t.Errorf("phrase verb mismatch for %q: zh=%v en=%v", zh, zv, ev)
+				break
+			}
+		}
+	}
+}

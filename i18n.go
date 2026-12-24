@@ -66,6 +66,23 @@ func (s *appState) trf(key string, args ...any) string {
 	return fmt.Sprintf(lookupText(s.uiLocale.Get(), key), args...)
 }
 
+func translatePhrase(loc, zh string) string {
+	if normalizeLocale(loc) == LocaleEn {
+		if en, ok := phraseEn[zh]; ok {
+			return en
+		}
+	}
+	return zh
+}
+
+func (s *appState) t(zh string) string {
+	return translatePhrase(s.uiLocale.Get(), zh)
+}
+
+func (s *appState) tf(zhFmt string, args ...any) string {
+	return fmt.Sprintf(translatePhrase(s.uiLocale.Get(), zhFmt), args...)
+}
+
 func (s *appState) setLocale(loc string) {
 	norm := normalizeLocale(loc)
 	s.uiLocale.Set(norm)
