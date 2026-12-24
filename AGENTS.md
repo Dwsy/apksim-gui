@@ -28,40 +28,51 @@ go test -v ./internal/apksim -run TestDatabaseInspectorReadOnly
 - **Logcat default mode**: Default to **plain-text highlight mode** (`logViewMode: "text"`), with optional toggle to columns mode (`"cols"`). Support `logcat -v time` (including tags containing `::` such as `TheRouter::RouteMap`), `threadtime`, and `brief`.
 - **Database Inspector safety**: Always query SQLite databases via `/usr/bin/sqlite3 -readonly -json` (skip `-wal`, `-shm`, `-journal` sidecar files). Never execute write SQL against app data slots from the inspector.
 - **Confirmation dialogs required** for irreversible actions: `--fresh`, stop instance, delete slot, delete preset, `pm clear`.
+- **Goroutine ownership in NSGo**: Never read `core.Signal` from background goroutines; mirror background-checked flags into atomics (e.g., `perfMonitorOn`, `sectionOn`, `instanceTabOn`) and post UI mutations via `s.cx.Post(...)`.
 
-## 3. UI & NSGo Conventions
+## 3. UI, i18n & NSGo Conventions
 
-- **Language & theming**: Chinese UI labels; always use theme-aware colors (`ui.ColorsOf(cx)`, `workspaceui.ColorsOf(cx)`) and spacing tokens (`workspaceui.SpaceXS..SpaceXL`).
-- **Native components**: Prefer `ui.Tabs`, `ui.FormSection`, `ui.FormRow`, `ui.ListRow`, `ui.Switch`, `ui.Select` (keep `MinWidth >= 200pt` for dropdowns), and `workspaceui.Inspector`.
+- **Internationalization**: Supports English (`en`) and Simplified Chinese (`zh-CN`, default). Use `s.tr(key)` / `s.trf(key, args...)` for structured shell/navigation/settings keys (`i18n_catalog.go`) and `s.t(zh)` / `s.tf(zhFmt, args...)` for view/notice phrases (`i18n_phrases.go`). Keep `uiLocale` separate from the Android `--locale` launch flag. Run `TestI18nCatalogParity` and `TestI18nPhraseParity` on copy changes.
+- **Theming**: Always use theme-aware colors (`ui.ColorsOf(cx)`, `workspaceui.ColorsOf(cx)`) and spacing tokens (`workspaceui.SpaceXS..SpaceXL`).
+- **Native components**: Prefer `ui.Tabs`, `ui.FormSection`, `ui.FormRow`, `ui.ListRow`, `ui.Switch`, `ui.Select[string]` (keep `MinWidth >= 200pt` for dropdowns), `ui.ResizablePanelGroup`, and `workspaceui.Inspector`.
 - **Accessibility**: Always provide `Label` on icon-only buttons.
 - **Reference style**: Native macOS developer tool aesthetic (inspired by `~/Dev/AI/device-hub-pro`, OrbStack, Xcode Devices).
 
 ## 4. File Map
 
 ### Root UI Package
-- `app.go` — App shell, sidebar navigation, window-level APK/splits drag-and-drop handler.
-- `state.go` — Centralized reactive signals (`core.Signal`), refresh loop, database inspector actions, log view mode (`"text"` default).
-- `views_apps.go` — App library cards, right-hand `workspaceui.Inspector` (`详情与多开`), dynamic `启动` / `新开实例` button, per-app instances & slots.
-- `views_instances.go` — Running instances list & inspector, quick jump to mirror/log/stop.
-- `views_mirror.go` — `apksim serve` streaming server control and ADB control panel tab helper (`renderAdbControlTab`, rendered under `实例 → 控制`).
-- `views_launch.go` / `views_pipeline.go` — APK drop/path bar, pipeline status pills (also shown on `实例` while starting or failed), launch config tabs (`常规参数` / `高级与诊断` / `预置注入` / `预检报告`).
-- `views_slots.go` — Native `ui.Tabs`: `数据槽` (read-only slot browser, lock status, safe delete) & `数据库检查` (read-only SQLite inspector).
-- `views_logcat.go` — Logcat & control-port panel helpers (`renderStructuredLogs`, `renderControlPanel`) embedded in `实例` detail view, default plain-text selectable mode with optional `纯文本` / `分列` switch.
-- `views_settings.go` — Theme selection & host environment checks.
+- `app.go` — App shell, sidebar navigation, macOS shortcuts (`Cmd+1..5`, `Cmd+,`), dialogs (confirm + note editor), window-level APK/splits drag-and-drop handler.
+- `state.go` — Centralized reactive signals (`core.Signal`), persistence (`cx.Storage()`), refresh loop, instance history/notes, atomic metric gating (`shouldCollectMetrics()`), DB target resolver (`openDatabaseForTarget`), log view mode (`"text"` default).
+- `i18n.go` — Locale constants, normalization, system locale fallback, reactive `s.tr`/`s.trf`/`s.t`/`s.tf` helpers.
+- `i18n_catalog.go` — Structured `zh-CN` / `en` catalog for shell, navigation, dialogs, and settings.
+- `i18n_phrases.go` — 510-entry `zh-CN` to `en` phrase dictionary for views and notices.
+- `i18n_test.go` — Key parity, phrase parity, format-verb parity, normalization, and fallback tests.
+- `views_apps.go` — App library cards, right-hand `workspaceui.Inspector` (Details & Multi-Instance), dynamic Launch / New Instance actions, per-app instances & slots.
+- `views_instances.go` — Resizable master-detail workbench (`All` / `Running` / `History` filter, running pinned top, history bottom, context menu, double-click note editing, Overview default tab with KPI cards and optional CPU/RSS metrics).
+- `views_mirror.go` — `apksim serve` streaming server control and ADB control panel tab helper (`renderAdbControlTab`, rendered under Instances → Control).
+- `views_launch.go` / `views_pipeline.go` — Master-detail launch configuration view (left target app/preset & slot prefix selector; right identity header, APK path bar, startup pipeline strip, and tabs: General / Advanced & Diagnostics / Preset Injection / Preflight Report).
+- `views_slots.go` — Native `ui.Tabs`: Data Slots (read-only slot browser, lock status, safe delete) & Database Inspector (master-detail grouped SQLite browser, resizable columns, right-side cell/row JSON inspector).
+- `views_logcat.go` — Logcat & control-port panel helpers (`renderStructuredLogs`, `renderControlPanel`) embedded in Instances detail view; defaults to plain-text selectable mode with optional columns switch.
+- `views_settings.go` — Appearance, Language switcher (`ui.Select[string]`), performance monitoring toggle, instance notes manager, and host environment checks.
 - `app_test.go` — UI navigation, banners, and compact window rendering tests.
 
 ### Backend Package (`internal/apksim/`)
-- `discovery.go`, `compat.go`, `launch.go`, `control.go` — `apksim` discovery, `compat --json` preflight, launch arg building (`--window canvas`), control port client.
+- `discovery.go`, `compat.go`, `launch.go`, `control.go` — `apksim` discovery, batched `ps` CPU/RSS collection, `compat --json` preflight, launch arg building (`--window canvas`), control port client.
 - `serve.go`, `serve_test.go` — `apksim serve` process manager, browser launcher, `scrcpy` launcher.
 - `adb.go`, `adb_test.go` — `adb devices -l`, key events, text input, deep links, push, force-stop, clear data, shell runner.
 - `slots.go`, `lock_unix.go`, `lock_other.go` — Data slot scanning, `.lock` detection, safe deletion.
 - `dbinspect.go`, `dbinspect_test.go` — Read-only SQLite discovery & query runner (`/usr/bin/sqlite3 -readonly -json`).
 - `logparse.go`, `logparse_test.go` — `logcat` parser (`time`/`threadtime`/`brief`, `PID` & `::` tag support).
 - `apps.go`, `apps_test.go`, `drop.go`, `drop_test.go`, `presets.go`, `presets_test.go` — APK metadata/icon extraction, drag-drop resolution, preset persistence.
-- `integration_test.go`, `e2e_test.go` — Integration tests and opt-in real `apksim` E2E test.
+- `integration_test.go`, `e2e_test.go` — Integration tests (including process metrics parsing) and opt-in real `apksim` E2E test.
 
-## 5. Current Information Architecture (3+2, Completed)
+## 5. Current Information Architecture (3+2)
 
-- **工作台**: `应用` (default) / `实例` (Master-Detail aggregating startup pipeline strip when starting/failed, `日志` [default plain-text selectable], `控制` [TCP control-port console + ADB control locked to selected instance], `概览` [KPI strip + two-column key-value cards]) / `流媒体服务` (`apksim serve`).
-- **系统**: `数据槽` (including `数据库检查` read-only SQLite inspector) / `设置`.
-- **`启动配置与预检` Sheet**: Modal view toggled by `launchSheetOpen` (triggered by top-bar `导入 APK`, APK drag-and-drop, or app card `配置`/`预检`). Launching closes the sheet and focuses `实例 → 日志`.
+- **Workspace**:
+  - **Apps** (default): APK library and multi-instance inspector.
+  - **Instances**: Resizable master-detail workbench with **All / Running / History** filter, startup pipeline strip when starting/failed, **Overview** (default, KPI cards + runtime/ports + notes + overview-only CPU/RSS when enabled), **Logs** (plain-text selectable default), and **Control** (TCP control-port console + ADB panel scoped to selected instance).
+  - **Streaming Server**: `apksim serve` configuration and lifecycle.
+- **System**:
+  - **Data Slots**: Slot browser and **Database Inspector** (master-detail grouped SQLite browser, resizable columns, right-side JSON cell/row inspector).
+  - **Settings**: Appearance, Language (`zh-CN` / `en`), performance monitoring toggle, instance notes management, and host environment checks.
+- **Launch Config & Preflight Sheet**: Master-detail modal toggled by `launchSheetOpen` (triggered by top-bar **Import APK**, APK drag-and-drop, or app card configure/preflight actions). Launching closes the sheet and focuses **Instances → Logs**.
