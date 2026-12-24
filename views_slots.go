@@ -23,7 +23,7 @@ func renderSlotsView(cx *core.Scope, s *appState) core.Node {
 		Variant:  ui.TabsSegmented,
 		Equal:    true,
 		Size:     ui.SizeSmall,
-		Label:    "数据与数据库检查",
+		Label:    s.t("数据与数据库检查"),
 		Value:    s.slotsTab.Get,
 		OnChange: s.slotsTab.Set,
 		Options: []ui.Option[string]{
@@ -58,7 +58,7 @@ func renderSlotsView(cx *core.Scope, s *appState) core.Node {
 						Style:    core.Style{Width: core.Pt(280)},
 						Children: []core.Node{tabs},
 					},
-					core.Text{Content: "按文件头识别全部 SQLite 库（含无后缀 Room 库），只读查询不加写锁", MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+					core.Text{Content: s.t("按文件头识别全部 SQLite 库（含无后缀 Room 库），只读查询不加写锁"), MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
 				},
 			},
 			hDivider(colors),
@@ -78,31 +78,31 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 	if len(slots) == 0 {
 		return workspaceui.EmptyState{
 			Icon:  lucide.Database,
-			Title: "暂无数据槽",
-			Hint:  "启动 APK 后，apksim 会自动为每个实例创建独立的本地数据目录（互不串号）。",
+			Title: s.t("暂无数据槽"),
+			Hint:  s.t("启动 APK 后，apksim 会自动为每个实例创建独立的本地数据目录（互不串号）。"),
 		}
 	}
 
 	intro := workspaceui.Banner{
 		Tone: workspaceui.Neutral,
 		Icon: lucide.Info,
-		Text: "每个实例独享一份隔离目录（含 SharedPreferences、DataStore、SQLite 数据库与 /sdcard）。占用中的环境需先停止对应实例后才能删除。",
+		Text: s.t("每个实例独享一份隔离目录（含 SharedPreferences、DataStore、SQLite 数据库与 /sdcard）。占用中的环境需先停止对应实例后才能删除。"),
 	}
 
 	rows := make([]core.Node, 0, len(slots))
 	for _, sl := range slots {
 		slot := sl
-		stateText := "空闲"
+		stateText := s.t("空闲")
 		badgeVar := ui.BadgeNeutral
 		iconTint := colors.Accent
 		if slot.InUse {
-			stateText = "运行占用"
+			stateText = s.t("运行占用")
 			badgeVar = ui.BadgeWarn
 			iconTint = colors.Warn
 		}
-		parts := []string{fmt.Sprintf("%d 个文件", len(slot.Files))}
+		parts := []string{fmt.Sprintf(s.t("%d 个文件"), len(slot.Files))}
 		if cnt := dbCountBySlot[slot.Package+"/"+slot.Name]; cnt > 0 {
-			parts = append(parts, fmt.Sprintf("%d 个 SQLite 库", cnt))
+			parts = append(parts, fmt.Sprintf(s.t("%d 个 SQLite 库"), cnt))
 		}
 		if len(slot.PreferencesPBs) > 0 {
 			parts = append(parts, "DataStore: "+strings.Join(slot.PreferencesPBs, ", "))
@@ -118,24 +118,24 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 				Children: []core.Node{
 					ui.Badge{Text: stateText, Variant: badgeVar},
 					ui.IconButton{
-						Label: "在 Finder 中打开 " + slot.Name,
+						Label: s.t("在 Finder 中打开 ") + slot.Name,
 						Icon:  lucide.ExternalLink,
 						OnPress: func() {
 							if err := apksim.RevealInFinder(slot.Path); err != nil {
-								s.showNotice(ui.ToastError, "无法打开 Finder", err.Error())
+								s.showNotice(ui.ToastError, s.t("无法打开 Finder"), err.Error())
 							}
 						},
 					},
 					ui.IconButton{
-						Label: "复制路径 " + slot.Name,
+						Label: s.t("复制路径 ") + slot.Name,
 						Icon:  lucide.Copy,
 						OnPress: func() {
 							cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(slot.Path)}}}})
-							s.showNotice(ui.ToastSuccess, "已复制环境路径", slot.Path)
+							s.showNotice(ui.ToastSuccess, s.t("已复制环境路径"), slot.Path)
 						},
 					},
 					ui.IconButton{
-						Label:    "删除数据环境 " + slot.Name,
+						Label:    s.t("删除数据环境 ") + slot.Name,
 						Icon:     lucide.Trash,
 						Disabled: func() bool { return slot.InUse },
 						OnPress:  func() { s.requestDeleteSlot(slot) },
@@ -150,8 +150,8 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 		Children: []core.Node{
 			intro,
 			ui.FormSection{
-				Title:    fmt.Sprintf("已发现的数据槽 (%d)", len(slots)),
-				Footer:   "根路径：~/Library/Application Support/apksim/cache/data/<包名>/<环境名>/",
+				Title:    fmt.Sprintf(s.t("已发现的数据槽 (%d)"), len(slots)),
+				Footer:   s.t("根路径：~/Library/Application Support/apksim/cache/data/<包名>/<环境名>/"),
 				Children: rows,
 			},
 		},
@@ -169,10 +169,10 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 					Children: []core.Node{
 						workspaceui.EmptyState{
 							Icon:  lucide.Database,
-							Title: "未发现 SQLite 数据库",
-							Hint:  "已通过 SQLite 文件头（SQLite format 3）扫描 cache/data/，暂未找到任何数据库（含无后缀 Room DB 与 .workdb）。",
+							Title: s.t("未发现 SQLite 数据库"),
+							Hint:  s.t("已通过 SQLite 文件头（SQLite format 3）扫描 cache/data/，暂未找到任何数据库（含无后缀 Room DB 与 .workdb）。"),
 							Actions: []core.Node{
-								ui.Button{Text: "重新扫描", Icon: lucide.RefreshCw, Variant: ui.ButtonSecondary, OnPress: s.refresh},
+								ui.Button{Text: s.t("重新扫描"), Icon: lucide.RefreshCw, Variant: ui.ButtonSecondary, OnPress: s.refresh},
 							},
 						},
 					},
@@ -252,7 +252,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		if running != nil {
 			statusBadge = ui.Badge{Text: fmt.Sprintf("PID %d", running.PID), Variant: ui.BadgeSuccess}
 		} else {
-			statusBadge = ui.Badge{Text: "空闲", Variant: ui.BadgeNeutral}
+			statusBadge = ui.Badge{Text: s.t("空闲"), Variant: ui.BadgeNeutral}
 		}
 		listNodes = append(listNodes, core.View{
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(4, workspaceui.SpaceXS)},
@@ -349,9 +349,9 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 			},
 		)
 		if running != nil {
-			headerChildren = append(headerChildren, ui.Badge{Text: fmt.Sprintf("运行中 · PID %d", running.PID), Variant: ui.BadgeSuccess})
+			headerChildren = append(headerChildren, ui.Badge{Text: fmt.Sprintf(s.t("运行中 · PID %d"), running.PID), Variant: ui.BadgeSuccess})
 		} else {
-			headerChildren = append(headerChildren, ui.Badge{Text: "空闲", Variant: ui.BadgeNeutral})
+			headerChildren = append(headerChildren, ui.Badge{Text: s.t("空闲"), Variant: ui.BadgeNeutral})
 		}
 		headerChildren = append(headerChildren, ui.Button{
 			Text:    "Finder",
@@ -360,12 +360,12 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 			Variant: ui.ButtonSecondary,
 			OnPress: func() {
 				if err := apksim.RevealInFinder(selectedInfo.Path); err != nil {
-					s.showNotice(ui.ToastError, "无法打开 Finder", err.Error())
+					s.showNotice(ui.ToastError, s.t("无法打开 Finder"), err.Error())
 				}
 			},
 		})
 	} else {
-		headerChildren = append(headerChildren, core.Text{Content: "请从左侧选择一个数据库", Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
+		headerChildren = append(headerChildren, core.Text{Content: s.t("请从左侧选择一个数据库"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
 	}
 
 	queryCard := core.View{
@@ -381,7 +381,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 				if len(tables) == 0 {
 					return core.View{
 						Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
-						Children: []core.Node{core.Text{Content: "当前数据库未发现用户数据表。", Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
+						Children: []core.Node{core.Text{Content: s.t("当前数据库未发现用户数据表。"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
 					}
 				}
 				btns := make([]core.Node, 0, len(tables))
@@ -409,7 +409,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
 				Children: []core.Node{
 					core.Input{
-						Label:       "只读 SQL 查询",
+						Label:       s.t("只读 SQL 查询"),
 						Placeholder: "SELECT * FROM table_name LIMIT 50;",
 						Value:       s.dbSQL.Get,
 						OnChange:    s.dbSQL.Set,
@@ -426,7 +426,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 							return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
 						},
 					},
-					ui.Button{Text: "执行查询", Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: s.runDBSQL},
+					ui.Button{Text: s.t("执行查询"), Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: s.runDBSQL},
 				},
 			},
 		},
@@ -442,31 +442,31 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		}
 		if len(res.Rows) == 0 {
 			return ui.FormSection{
-				Title: "查询结果 (0 行)",
+				Title: s.t("查询结果 (0 行)"),
 				Children: []core.Node{
 					core.View{
 						Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
-						Children: []core.Node{core.Text{Content: "空结果集", Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
+						Children: []core.Node{core.Text{Content: s.t("空结果集"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
 					},
 				},
 			}
 		}
 		return ui.FormSection{
-			Title: fmt.Sprintf("查询结果 (%d 行 · %d 列)", len(res.Rows), len(res.Columns)),
+			Title: fmt.Sprintf(s.t("查询结果 (%d 行 · %d 列)"), len(res.Rows), len(res.Columns)),
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceM)},
 					Children: []core.Node{
-						core.Text{Content: "可拖拽表头分隔线调整列宽，点击任意单元格在右侧查看完整内容与格式化 JSON", Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+						core.Text{Content: s.t("可拖拽表头分隔线调整列宽，点击任意单元格在右侧查看完整内容与格式化 JSON"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
 						core.View{Style: core.Style{FlexGrow: 1}},
 						ui.Button{
-							Text:    "复制 JSON",
+							Text:    s.t("复制 JSON"),
 							Icon:    lucide.Copy,
 							Size:    ui.SizeSmall,
 							Variant: ui.ButtonSecondary,
 							OnPress: func() {
 								cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(res.RawJSON)}}}})
-								s.showNotice(ui.ToastSuccess, "已复制查询结果 JSON", fmt.Sprintf("%d 行", len(res.Rows)))
+								s.showNotice(ui.ToastSuccess, s.t("已复制查询结果 JSON"), fmt.Sprintf(s.t("%d 行"), len(res.Rows)))
 							},
 						},
 					},
@@ -572,7 +572,7 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 			vDivider(colors),
 			ui.ResizablePanelGroup{
 				Axis:        base.Horizontal,
-				HandleLabel: "调整列宽",
+				HandleLabel: s.t("调整列宽"),
 				Panels:      headerPanels,
 			},
 		},
@@ -662,9 +662,9 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 
 func renderDBCellInspector(cx *core.Scope, s *appState, colors ui.Colors, cell dbSelectedCell) core.Node {
 	formatted, isJSON := tryPrettyJSON(cell.Value)
-	valBadge := ui.Badge{Text: fmt.Sprintf("%d 字符", len([]rune(cell.Value))), Variant: ui.BadgeNeutral}
+	valBadge := ui.Badge{Text: fmt.Sprintf(s.t("%d 字符"), len([]rune(cell.Value))), Variant: ui.BadgeNeutral}
 	if isJSON {
-		valBadge = ui.Badge{Text: "JSON 已格式化", Variant: ui.BadgeAccent}
+		valBadge = ui.Badge{Text: s.t("JSON 已格式化"), Variant: ui.BadgeAccent}
 	} else if cell.IsNull {
 		valBadge = ui.Badge{Text: "NULL", Variant: ui.BadgeNeutral}
 	}
@@ -680,12 +680,12 @@ func renderDBCellInspector(cx *core.Scope, s *appState, colors ui.Colors, cell d
 						Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 2},
 						Children: []core.Node{
 							core.Text{Content: cell.Column, MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Text)},
-							core.Text{Content: fmt.Sprintf("行 #%d", cell.RowIndex+1), MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+							core.Text{Content: fmt.Sprintf(s.t("行 #%d"), cell.RowIndex+1), MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
 						},
 					},
 					valBadge,
 					ui.IconButton{
-						Label: "关闭详情面板",
+						Label: s.t("关闭详情面板"),
 						Icon:  lucide.X,
 						OnPress: func() {
 							s.dbSelectedCell.Set(nil)
@@ -709,16 +709,16 @@ func renderDBCellInspector(cx *core.Scope, s *appState, colors ui.Colors, cell d
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Symmetric(6, workspaceui.SpaceS)},
 										Children: []core.Node{
-											core.Text{Content: "单元格内容", Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)},
+											core.Text{Content: s.t("单元格内容"), Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)},
 											core.View{Style: core.Style{FlexGrow: 1}},
 											ui.Button{
-												Text:    "复制值",
+												Text:    s.t("复制值"),
 												Icon:    lucide.Copy,
 												Size:    ui.SizeSmall,
 												Variant: ui.ButtonSecondary,
 												OnPress: func() {
 													cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(cell.Value)}}}})
-													s.showNotice(ui.ToastSuccess, "已复制单元格内容", cell.Column)
+													s.showNotice(ui.ToastSuccess, s.t("已复制单元格内容"), cell.Column)
 												},
 											},
 										},
@@ -751,16 +751,16 @@ func renderDBCellInspector(cx *core.Scope, s *appState, colors ui.Colors, cell d
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Symmetric(6, workspaceui.SpaceS)},
 										Children: []core.Node{
-											core.Text{Content: "整行 JSON", Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)},
+											core.Text{Content: s.t("整行 JSON"), Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)},
 											core.View{Style: core.Style{FlexGrow: 1}},
 											ui.Button{
-												Text:    "复制整行",
+												Text:    s.t("复制整行"),
 												Icon:    lucide.Copy,
 												Size:    ui.SizeSmall,
 												Variant: ui.ButtonSecondary,
 												OnPress: func() {
 													cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(cell.RowJSON)}}}})
-													s.showNotice(ui.ToastSuccess, "已复制整行 JSON", fmt.Sprintf("行 #%d", cell.RowIndex+1))
+													s.showNotice(ui.ToastSuccess, s.t("已复制整行 JSON"), fmt.Sprintf(s.t("行 #%d"), cell.RowIndex+1))
 												},
 											},
 										},

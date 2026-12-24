@@ -23,14 +23,14 @@ func renderAppsView(cx *core.Scope, s *appState) core.Node {
 				Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(200)},
 				Children: []core.Node{
 					workspaceui.SearchField{
-						Placeholder: "过滤应用名 / 包名 / APK 路径",
+						Placeholder: s.t("过滤应用名 / 包名 / APK 路径"),
 						Value:       s.appSearch.Get,
 						OnChange:    s.appSearch.Set,
 					},
 				},
 			},
 			ui.Button{
-				Text:    "刷新应用与图标",
+				Text:    s.t("刷新应用与图标"),
 				Icon:    lucide.RefreshCw,
 				Size:    ui.SizeSmall,
 				Variant: ui.ButtonSecondary,
@@ -43,19 +43,19 @@ func renderAppsView(cx *core.Scope, s *appState) core.Node {
 		if s.appsLoading.Get() && len(s.apps.Get()) == 0 {
 			return workspaceui.EmptyState{
 				Icon:  lucide.LoaderCircle,
-				Title: "正在扫描应用与提取图标...",
-				Hint:  "首次解析较大 APK 可能需要 1-2 秒。",
+				Title: s.t("正在扫描应用与提取图标..."),
+				Hint:  s.t("首次解析较大 APK 可能需要 1-2 秒。"),
 			}
 		}
 		items := s.filteredApps()
 		if len(items) == 0 {
 			return workspaceui.EmptyState{
 				Icon:  lucide.LayoutGrid,
-				Title: "暂无匹配应用",
-				Hint:  "将 APK / .apks / .xapk / splits 目录拖入窗口即可打开启动配置并提取图标，或保存为预设。",
+				Title: s.t("暂无匹配应用"),
+				Hint:  s.t("将 APK / .apks / .xapk / splits 目录拖入窗口即可打开启动配置并提取图标，或保存为预设。"),
 				Actions: []core.Node{
-					ui.Button{Text: "导入 APK", Icon: lucide.Play, Variant: ui.ButtonPrimary, OnPress: func() { s.openLaunchSheet("general") }},
-					ui.Button{Text: "刷新扫描", Icon: lucide.RefreshCw, Variant: ui.ButtonSecondary, OnPress: s.refreshApps},
+					ui.Button{Text: s.t("导入 APK"), Icon: lucide.Play, Variant: ui.ButtonPrimary, OnPress: func() { s.openLaunchSheet("general") }},
+					ui.Button{Text: s.t("刷新扫描"), Icon: lucide.RefreshCw, Variant: ui.ButtonSecondary, OnPress: s.refreshApps},
 				},
 			}
 		}
@@ -132,7 +132,7 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 	if app.RunningCount > 0 {
 		badges = append(badges, core.View{
 			Role:  core.RoleButton,
-			Label: fmt.Sprintf("查看 %s 运行中实例", app.Label),
+			Label: fmt.Sprintf(s.t("查看 %s 运行中实例"), app.Label),
 			OnPress: func(core.PressEvent) {
 				insts := s.instancesForApp(app)
 				if len(insts) > 0 {
@@ -149,14 +149,14 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 				return core.Style{BorderColor: core.Transparent, Hover: &core.Style{BorderColor: colors.Accent()}}
 			},
 			Children: []core.Node{
-				ui.Badge{Text: fmt.Sprintf("运行中 %d", app.RunningCount), Variant: ui.BadgeSuccess},
+				ui.Badge{Text: fmt.Sprintf(s.t("运行中 %d"), app.RunningCount), Variant: ui.BadgeSuccess},
 			},
 		})
 	}
 	if app.SlotCount > 0 {
 		badges = append(badges, core.View{
 			Role:  core.RoleButton,
-			Label: fmt.Sprintf("查看 %s 数据槽", app.Label),
+			Label: fmt.Sprintf(s.t("查看 %s 数据槽"), app.Label),
 			OnPress: func(core.PressEvent) {
 				s.selectedAppKey.Set(app.APKPath)
 				s.slotsTab.Set("slots")
@@ -170,28 +170,28 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 				return core.Style{BorderColor: core.Transparent, Hover: &core.Style{BorderColor: colors.Accent()}}
 			},
 			Children: []core.Node{
-				ui.Badge{Text: fmt.Sprintf("%d 个数据槽", app.SlotCount), Variant: ui.BadgeNeutral},
+				ui.Badge{Text: fmt.Sprintf(s.t("%d 个数据槽"), app.SlotCount), Variant: ui.BadgeNeutral},
 			},
 		})
 	}
 	if app.PresetID != "" {
-		badges = append(badges, ui.Badge{Text: "预设", Variant: ui.BadgeAccent})
+		badges = append(badges, ui.Badge{Text: s.t("预设"), Variant: ui.BadgeAccent})
 	} else if app.Source != "" {
 		badges = append(badges, ui.Badge{Text: app.Source, Variant: ui.BadgeNeutral})
 	}
 
-	primaryText := "启动"
+	primaryText := s.t("启动")
 	primaryIcon := lucide.Play
 	primaryAction := func() { s.launchAppEntry(app) }
 	if app.RunningCount > 0 {
-		primaryText = "新开实例"
+		primaryText = s.t("新开实例")
 		primaryIcon = lucide.CopyPlus
 		primaryAction = func() { s.launchNewAppInstance(app, "", false) }
 	}
 
 	card := core.View{
 		Role:    core.RoleButton,
-		Label:   app.Label + " 多开管理",
+		Label:   app.Label + s.t(" 多开管理"),
 		OnPress: func(core.PressEvent) { s.selectedAppKey.Set(app.APKPath) },
 		Style: core.Style{
 			Padding:      core.All(workspaceui.SpaceM),
@@ -236,12 +236,12 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 					},
 					core.View{Style: core.Style{FlexGrow: 1}},
 					ui.IconButton{
-						Label:   "配置 " + app.Label,
+						Label:   s.t("配置 ") + app.Label,
 						Icon:    lucide.SlidersHorizontal,
 						OnPress: func() { s.configureAppEntry(app) },
 					},
 					ui.IconButton{
-						Label: "预检 " + app.Label,
+						Label: s.t("预检 ") + app.Label,
 						Icon:  lucide.ScanSearch,
 						OnPress: func() {
 							s.configureAppEntry(app)
@@ -259,7 +259,7 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 	}
 	if app.RunningCount > 0 {
 		menuItems = append(menuItems, ui.MenuItem{
-			Text: "查看运行实例与日志",
+			Text: s.t("查看运行实例与日志"),
 			Icon: lucide.ScrollText,
 			OnSelect: func() {
 				insts := s.instancesForApp(app)
@@ -273,12 +273,12 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 	}
 	menuItems = append(menuItems,
 		ui.MenuItem{
-			Text:     "配置参数",
+			Text:     s.t("配置参数"),
 			Icon:     lucide.SlidersHorizontal,
 			OnSelect: func() { s.configureAppEntry(app) },
 		},
 		ui.MenuItem{
-			Text: "预检",
+			Text: s.t("预检"),
 			Icon: lucide.ScanSearch,
 			OnSelect: func() {
 				s.configureAppEntry(app)
@@ -288,7 +288,7 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 		},
 		ui.MenuSeparator{},
 		ui.MenuItem{
-			Text: "检查数据库",
+			Text: s.t("检查数据库"),
 			Icon: lucide.Database,
 			OnSelect: func() {
 				s.selectedAppKey.Set(app.APKPath)
@@ -296,7 +296,7 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 			},
 		},
 		ui.MenuItem{
-			Text: "查看数据槽",
+			Text: s.t("查看数据槽"),
 			Icon: lucide.Folder,
 			OnSelect: func() {
 				s.selectedAppKey.Set(app.APKPath)
@@ -305,11 +305,11 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 			},
 		},
 		ui.MenuItem{
-			Text: "在 Finder 中定位 APK",
+			Text: s.t("在 Finder 中定位 APK"),
 			Icon: lucide.ExternalLink,
 			OnSelect: func() {
 				if err := apksim.RevealInFinder(app.APKPath); err != nil {
-					s.showNotice(ui.ToastError, "打开 Finder 失败", err.Error())
+					s.showNotice(ui.ToastError, s.t("打开 Finder 失败"), err.Error())
 				}
 			},
 		},
@@ -318,7 +318,7 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 		if p, ok := s.findPresetByID(app.PresetID); ok {
 			menuItems = append(menuItems,
 				ui.MenuItem{
-					Text:    "删除保存的配置",
+					Text:    s.t("删除保存的配置"),
 					Icon:    lucide.Trash,
 					Variant: ui.MenuItemDanger,
 					OnSelect: func() { s.requestDeletePreset(p) },
@@ -330,7 +330,7 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 		menuItems = append(menuItems,
 			ui.MenuSeparator{},
 			ui.MenuItem{
-				Text:    "停止全部运行实例",
+				Text:    s.t("停止全部运行实例"),
 				Icon:    lucide.Square,
 				Variant: ui.MenuItemDanger,
 				OnSelect: func() {
@@ -358,8 +358,8 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 	if appPtr == nil {
 		return workspaceui.EmptyState{
 			Icon:  lucide.CopyPlus,
-			Title: "未选中应用",
-			Hint:  "点击左侧任意应用卡片，在此管理多开实例与数据槽。",
+			Title: s.t("未选中应用"),
+			Hint:  s.t("点击左侧任意应用卡片，在此管理多开实例与数据槽。"),
 		}
 	}
 	app := *appPtr
@@ -381,13 +381,13 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 	}
 
 	multiSection := ui.FormSection{
-		Title:  "快速多开",
-		Footer: "选择已有槽空间（NAME-0/1…）或填写新前缀（仅限 [a-z][a-z0-9]{0,15}）；留空使用 default / instance-N 默认槽池。",
+		Title:  s.t("快速多开"),
+		Footer: s.t("选择已有槽空间（NAME-0/1…）或填写新前缀（仅限 [a-z][a-z0-9]{0,15}）；留空使用 default / instance-N 默认槽池。"),
 		Children: []core.Node{
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				prefixes := apksim.SlotPrefixesForPackage(s.slots.Get(), app.Package)
 				opts := []ui.Option[string]{
-					{Value: "", Label: "默认槽池 (default / instance-N)"},
+					{Value: "", Label: s.t("默认槽池 (default / instance-N)")},
 				}
 				cur := strings.TrimSpace(s.multiSlotPrefix.Get())
 				foundCur := cur == ""
@@ -403,12 +403,12 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 				if !foundCur && cur != "" {
 					opts = append(opts, ui.Option[string]{
 						Value: cur,
-						Label: fmt.Sprintf("新建：%s", cur),
+						Label: fmt.Sprintf(s.t("新建：%s"), cur),
 					})
 				}
 				return ui.FormRow{
 					Icon:  lucide.Layers,
-					Title: "选择槽空间",
+					Title: s.t("选择槽空间"),
 					Control: core.View{
 						Style: core.Style{MinWidth: core.Pt(180), FlexGrow: 1},
 						Children: []core.Node{
@@ -423,10 +423,10 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 			}),
 			ui.FormRow{
 				Icon:  lucide.Database,
-				Title: "新建前缀",
+				Title: s.t("新建前缀"),
 				Control: core.Input{
-					Label:       "多开数据槽前缀",
-					Placeholder: "小写字母/数字，如 dev1",
+					Label:       s.t("多开数据槽前缀"),
+					Placeholder: s.t("小写字母/数字，如 dev1"),
 					Value:       s.multiSlotPrefix.Get,
 					OnChange:    s.multiSlotPrefix.Set,
 					Style: core.Style{
@@ -445,10 +445,10 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 			},
 			ui.FormRow{
 				Icon:   lucide.RotateCcw,
-				Title:  "清空槽 (--fresh)",
-				Detail: "启动前弹窗二次确认",
+				Title:  s.t("清空槽 (--fresh)"),
+				Detail: s.t("启动前弹窗二次确认"),
 				Control: ui.Switch{
-					Label:    "清空槽",
+					Label:    s.t("清空槽"),
 					Checked:  s.multiFresh.Get,
 					OnChange: s.multiFresh.Set,
 				},
@@ -457,7 +457,7 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 				Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceXS, Padding: core.All(workspaceui.SpaceS)},
 				Children: []core.Node{
 					ui.Button{
-						Text:    "新开实例",
+						Text:    s.t("新开实例"),
 						Icon:    lucide.CopyPlus,
 						Size:    ui.SizeSmall,
 						Variant: ui.ButtonPrimary,
@@ -466,7 +466,7 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 						},
 					},
 					ui.Button{
-						Text:    "完整配置",
+						Text:    s.t("完整配置"),
 						Icon:    lucide.SlidersHorizontal,
 						Size:    ui.SizeSmall,
 						Variant: ui.ButtonSecondary,
@@ -502,7 +502,7 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 			Subtitle: sub,
 			Trailing: workspaceui.Row(
 				ui.IconButton{
-					Label: fmt.Sprintf("服务 PID %d", inst.PID),
+					Label: fmt.Sprintf(s.t("服务 PID %d"), inst.PID),
 					Icon:  lucide.Server,
 					OnPress: func() {
 						s.selectedPID.Set(inst.PID)
@@ -510,7 +510,7 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 					},
 				},
 				ui.IconButton{
-					Label: fmt.Sprintf("查看 PID %d 日志", inst.PID),
+					Label: fmt.Sprintf(s.t("查看 PID %d 日志"), inst.PID),
 					Icon:  lucide.ScrollText,
 					OnPress: func() {
 						s.selectedPID.Set(inst.PID)
@@ -519,7 +519,7 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 					},
 				},
 				ui.IconButton{
-					Label:   fmt.Sprintf("停止 PID %d", inst.PID),
+					Label:   fmt.Sprintf(s.t("停止 PID %d"), inst.PID),
 					Icon:    lucide.Square,
 					OnPress: func() { s.requestStop(inst) },
 				},
@@ -530,7 +530,7 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 		instRows = append(instRows, core.View{
 			Style: core.Style{Padding: core.All(workspaceui.SpaceS)},
 			Children: []core.Node{
-				core.Text{Content: "当前无运行中实例，点击「新开实例」即可多开。", Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+				core.Text{Content: s.t("当前无运行中实例，点击「新开实例」即可多开。"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
 			},
 		})
 	}
@@ -539,7 +539,7 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 			Style: core.Style{Padding: core.All(workspaceui.SpaceS)},
 			Children: []core.Node{
 				ui.Button{
-					Text:    fmt.Sprintf("停止全部 (%d)", len(insts)),
+					Text:    fmt.Sprintf(s.t("停止全部 (%d)"), len(insts)),
 					Icon:    lucide.Square,
 					Size:    ui.SizeSmall,
 					Variant: ui.ButtonDanger,
@@ -549,22 +549,22 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 		})
 	}
 	instSection := ui.FormSection{
-		Title:    fmt.Sprintf("运行中实例 (%d)", len(insts)),
+		Title:    fmt.Sprintf(s.t("运行中实例 (%d)"), len(insts)),
 		Children: instRows,
 	}
 
 	var slotRows []core.Node
 	for _, sl := range slots {
 		slot := sl
-		stateText := "空闲"
+		stateText := s.t("空闲")
 		badgeVar := ui.BadgeNeutral
 		iconTint := colors.Accent
 		if slot.InUse {
-			stateText = "占用"
+			stateText = s.t("占用")
 			badgeVar = ui.BadgeWarn
 			iconTint = colors.Warn
 		}
-		sub := fmt.Sprintf("%d 个文件", len(slot.Files))
+		sub := fmt.Sprintf(s.t("%d 个文件"), len(slot.Files))
 		if len(slot.PreferencesPBs) > 0 {
 			sub += " · " + strings.Join(slot.PreferencesPBs, ", ")
 		}
@@ -576,21 +576,21 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 			Trailing: workspaceui.Row(
 				ui.Badge{Text: stateText, Variant: badgeVar},
 				ui.IconButton{
-					Label:    "使用槽启动 " + slot.Name,
+					Label:    s.t("使用槽启动 ") + slot.Name,
 					Icon:     lucide.Play,
 					Disabled: func() bool { return slot.InUse },
 					OnPress:  func() { s.launchAppInSlot(app, slot) },
 				},
 				ui.IconButton{
-					Label: "复制槽路径 " + slot.Name,
+					Label: s.t("复制槽路径 ") + slot.Name,
 					Icon:  lucide.Copy,
 					OnPress: func() {
 						cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(slot.Path)}}}})
-						s.showNotice(ui.ToastSuccess, "已复制槽路径", slot.Path)
+						s.showNotice(ui.ToastSuccess, s.t("已复制槽路径"), slot.Path)
 					},
 				},
 				ui.IconButton{
-					Label:    "删除槽 " + slot.Name,
+					Label:    s.t("删除槽 ") + slot.Name,
 					Icon:     lucide.Trash,
 					Disabled: func() bool { return slot.InUse },
 					OnPress:  func() { s.requestDeleteSlot(slot) },
@@ -602,12 +602,12 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 		slotRows = append(slotRows, core.View{
 			Style: core.Style{Padding: core.All(workspaceui.SpaceS)},
 			Children: []core.Node{
-				core.Text{Content: "暂无数据槽。启动时填写前缀可创建具名隔离槽。", Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+				core.Text{Content: s.t("暂无数据槽。启动时填写前缀可创建具名隔离槽。"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
 			},
 		})
 	}
 	slotSection := ui.FormSection{
-		Title:    fmt.Sprintf("数据槽 (%d)", len(slots)),
+		Title:    fmt.Sprintf(s.t("数据槽 (%d)"), len(slots)),
 		Children: slotRows,
 	}
 
@@ -615,15 +615,15 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 	if app.PresetID != "" {
 		if preset, ok := s.findPresetByID(app.PresetID); ok {
 			sections = append(sections, ui.FormSection{
-				Title:  "已保存配置",
-				Footer: "每个 APK 维护一份已保存配置，删除后不影响已创建的数据槽或 APK 文件。",
+				Title:  s.t("已保存配置"),
+				Footer: s.t("每个 APK 维护一份已保存配置，删除后不影响已创建的数据槽或 APK 文件。"),
 				Children: []core.Node{
 					ui.ListRow{
 						Icon:     lucide.Bookmark,
 						Title:    preset.Name,
 						Subtitle: app.APKPath,
 						Trailing: ui.Button{
-							Text:    "删除保存的配置",
+							Text:    s.t("删除保存的配置"),
 							Icon:    lucide.Trash,
 							Size:    ui.SizeSmall,
 							Variant: ui.ButtonDanger,

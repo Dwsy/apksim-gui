@@ -23,7 +23,7 @@ func renderControlPanel(cx *core.Scope, s *appState, colors ui.Colors) core.Node
 
 	return workspaceui.Card{
 		Children: []core.Node{
-			core.Text{Content: "控制口 TCP 行协议", Style: ui.TypeHeading},
+			core.Text{Content: s.t("控制口 TCP 行协议"), Style: ui.TypeHeading},
 			core.View{
 				Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceS},
 				Children: []core.Node{
@@ -32,7 +32,7 @@ func renderControlPanel(cx *core.Scope, s *appState, colors ui.Colors) core.Node
 					quickCmd("ui tree", "ui tree"),
 					quickCmd("activity", "activity"),
 					quickCmd("gaps", "gaps"),
-					ui.Button{Text: "截图 (/tmp)", Icon: lucide.Camera, Size: ui.SizeSmall, Variant: ui.ButtonTinted, OnPress: s.takeShot},
+					ui.Button{Text: s.t("截图 (/tmp)"), Icon: lucide.Camera, Size: ui.SizeSmall, Variant: ui.ButtonTinted, OnPress: s.takeShot},
 					ui.Button{Text: "quit", Size: ui.SizeSmall, Variant: ui.ButtonDanger, OnPress: func() {
 						if cur := s.selectedInstance(); cur != nil {
 							s.requestStop(*cur)
@@ -42,8 +42,8 @@ func renderControlPanel(cx *core.Scope, s *appState, colors ui.Colors) core.Node
 			},
 			workspaceui.Row(
 				core.Input{
-					Label:       "控制口命令",
-					Placeholder: "例如 tap-text 确定 / type hello / wait 500",
+					Label:       s.t("控制口命令"),
+					Placeholder: s.t("例如 tap-text 确定 / type hello / wait 500"),
 					Value:       s.controlCmd.Get,
 					OnChange:    s.controlCmd.Set,
 					OnSubmit:    s.sendControlCommand,
@@ -52,7 +52,7 @@ func renderControlPanel(cx *core.Scope, s *appState, colors ui.Colors) core.Node
 						return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
 					},
 				},
-				ui.Button{Text: "发送", Icon: lucide.Send, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: func() {
+				ui.Button{Text: s.t("发送"), Icon: lucide.Send, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: func() {
 					s.sendControlCommand(s.controlCmd.GetUntracked())
 				}},
 			),
@@ -71,7 +71,7 @@ func renderControlPanel(cx *core.Scope, s *appState, colors ui.Colors) core.Node
 				return core.View{
 					Style: core.Style{Gap: workspaceui.SpaceXS},
 					Children: []core.Node{
-						core.Text{Content: "截图预览：" + path, Selectable: core.SelectableOn, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+						core.Text{Content: s.t("截图预览：") + path, Selectable: core.SelectableOn, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
 						ui.Image{Source: core.Src("file://" + path), Label: "apksim 截图预览", ResizeMode: core.Contain, Style: core.Style{MaxWidth: core.Pt(320), MaxHeight: core.Pt(480), CornerRadius: ui.RadiusControl}},
 					},
 				}
@@ -97,7 +97,7 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 						Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(200)},
 						Children: []core.Node{
 							workspaceui.SearchField{
-								Placeholder: "搜索 TAG、PID 或日志内容...",
+								Placeholder: s.t("搜索 TAG、PID 或日志内容..."),
 								Value:       s.logFilter.Get,
 								OnChange:    s.logFilter.Set,
 							},
@@ -110,14 +110,14 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 								Variant:  ui.TabsSegmented,
 								Equal:    true,
 								Size:     ui.SizeSmall,
-								Label:    "日志来源筛选",
+								Label:    s.t("日志来源筛选"),
 								Value:    s.logSourceFilter.Get,
 								OnChange: s.logSourceFilter.Set,
 								Options: []ui.Option[string]{
-									{Value: "all", Label: "全部"},
+									{Value: "all", Label: s.t("全部")},
 									{Value: apksim.LogSourceLogcat, Label: "logcat"},
-									{Value: apksim.LogSourceProcess, Label: "进程"},
-									{Value: apksim.LogSourceControl, Label: "控制口"},
+									{Value: apksim.LogSourceProcess, Label: s.t("进程")},
+									{Value: apksim.LogSourceControl, Label: s.t("控制口")},
 								},
 							},
 						},
@@ -129,11 +129,11 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 								Variant:  ui.TabsSegmented,
 								Equal:    true,
 								Size:     ui.SizeSmall,
-								Label:    "日志级别筛选",
+								Label:    s.t("日志级别筛选"),
 								Value:    s.logLevelFilter.Get,
 								OnChange: s.logLevelFilter.Set,
 								Options: []ui.Option[string]{
-									{Value: "all", Label: "全部"},
+									{Value: "all", Label: s.t("全部")},
 									{Value: "E", Label: "E"},
 									{Value: "W", Label: "W"},
 									{Value: "I", Label: "I"},
@@ -156,7 +156,7 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 						warnCount++
 					}
 				}
-				status := fmt.Sprintf("共 %d 条 · 错误 %d · 警告 %d", len(entries), errCount, warnCount)
+				status := fmt.Sprintf(s.t("共 %d 条 · 错误 %d · 警告 %d"), len(entries), errCount, warnCount)
 				return core.View{
 					Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS},
 					Children: []core.Node{
@@ -169,12 +169,12 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 									Variant:  ui.TabsSegmented,
 									Equal:    true,
 									Size:     ui.SizeSmall,
-									Label:    "日志显示模式",
+									Label:    s.t("日志显示模式"),
 									Value:    s.logViewMode.Get,
 									OnChange: s.logViewMode.Set,
 									Options: []ui.Option[string]{
-										{Value: "text", Label: "纯文本"},
-										{Value: "cols", Label: "分列"},
+										{Value: "text", Label: s.t("纯文本")},
+										{Value: "cols", Label: s.t("分列")},
 									},
 								},
 							},
@@ -182,9 +182,9 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 						ui.Button{
 							TextFunc: func() string {
 								if s.logRunning.Get() {
-									return "停止"
+									return s.t("停止")
 								}
-								return "采集 logcat"
+								return s.t("采集 logcat")
 							},
 							Icon:    lucide.Terminal,
 							Size:    ui.SizeSmall,
@@ -192,20 +192,20 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 							OnPress: s.toggleLogcat,
 						},
 						ui.IconButton{
-							Label: "复制当前日志",
+							Label: s.t("复制当前日志"),
 							Icon:  lucide.Copy,
 							OnPress: func() {
 								text := formatFilteredLogText(s)
 								if text == "" {
-									s.showNotice(ui.ToastInfo, "无可复制日志", "当前筛选条件下没有日志。")
+									s.showNotice(ui.ToastInfo, s.t("无可复制日志"), s.t("当前筛选条件下没有日志。"))
 									return
 								}
 								cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(text)}}}})
-								s.showNotice(ui.ToastSuccess, "已复制日志", fmt.Sprintf("共 %d 字节", len(text)))
+								s.showNotice(ui.ToastSuccess, s.t("已复制日志"), fmt.Sprintf(s.t("共 %d 字节"), len(text)))
 							},
 						},
 						ui.IconButton{
-							Label:   "清空日志",
+							Label:   s.t("清空日志"),
 							Icon:    lucide.Trash,
 							OnPress: func() { s.logEntries.Set([]apksim.LogEntry{}) },
 						},
@@ -232,11 +232,11 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 							return core.Style{Background: colors.Surface()}
 						},
 						Children: []core.Node{
-							core.Text{Content: "时间", MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{Width: core.Pt(86)}), StyleFunc: ui.Colored(colors.Muted)},
+							core.Text{Content: s.t("时间"), MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{Width: core.Pt(86)}), StyleFunc: ui.Colored(colors.Muted)},
 							core.Text{Content: "PID", MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{Width: core.Pt(52)}), StyleFunc: ui.Colored(colors.Muted)},
 							core.Text{Content: "Tag", MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{Width: core.Pt(160)}), StyleFunc: ui.Colored(colors.Muted)},
-							core.Text{Content: "级", MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{Width: core.Pt(24)}), StyleFunc: ui.Colored(colors.Muted)},
-							core.Text{Content: "消息", MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{FlexGrow: 1}), StyleFunc: ui.Colored(colors.Muted)},
+							core.Text{Content: s.t("级"), MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{Width: core.Pt(24)}), StyleFunc: ui.Colored(colors.Muted)},
+							core.Text{Content: s.t("消息"), MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{FlexGrow: 1}), StyleFunc: ui.Colored(colors.Muted)},
 						},
 					},
 					hDivider(colors),
@@ -274,15 +274,15 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 						Children: []core.Node{
 							workspaceui.EmptyState{
 								Icon:  lucide.ScrollText,
-								Title: "暂无匹配日志",
-								Hint:  "点击下方或右上角「采集 logcat」开始实时读取，或调整来源与级别筛选。",
+								Title: s.t("暂无匹配日志"),
+								Hint:  s.t("点击下方或右上角「采集 logcat」开始实时读取，或调整来源与级别筛选。"),
 								Actions: []core.Node{
 									ui.Button{
 										TextFunc: func() string {
 											if s.logRunning.Get() {
-												return "停止采集"
+												return s.t("停止采集")
 											}
-											return "开始采集 logcat"
+											return s.t("开始采集 logcat")
 										},
 										Icon:    lucide.Terminal,
 										Variant: ui.ButtonPrimary,

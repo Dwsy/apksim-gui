@@ -617,7 +617,7 @@ func (s *appState) saveNoteDialog() {
 	}
 	s.persistInstanceNotes()
 	s.noteDialogKey.Set("")
-	s.showNotice(ui.ToastSuccess, "已保存实例备注", key)
+	s.showNotice(ui.ToastSuccess, s.t("已保存实例备注"), key)
 }
 
 func (s *appState) deleteInstanceNote(key string) {
@@ -626,7 +626,7 @@ func (s *appState) deleteInstanceNote(key string) {
 	}
 	delete(s.instanceNotes, key)
 	s.persistInstanceNotes()
-	s.showNotice(ui.ToastSuccess, "已删除实例备注", key)
+	s.showNotice(ui.ToastSuccess, s.t("已删除实例备注"), key)
 }
 
 func (s *appState) showNotice(kind ui.ToastType, title, detail string) {
@@ -750,11 +750,11 @@ func (s *appState) relaunchHistoryItem(h historyInstance) {
 func (s *appState) persistPresets(list []apksim.LaunchPreset) {
 	raw, err := apksim.MarshalPresets(list)
 	if err != nil {
-		s.showNotice(ui.ToastError, "保存预设失败", err.Error())
+		s.showNotice(ui.ToastError, s.t("保存预设失败"), err.Error())
 		return
 	}
 	if err := s.cx.Storage().SetItem(presetsStorageKey, raw); err != nil {
-		s.showNotice(ui.ToastError, "写入预设存储失败", err.Error())
+		s.showNotice(ui.ToastError, s.t("写入预设存储失败"), err.Error())
 		return
 	}
 	s.presets.Set(list)
@@ -765,7 +765,7 @@ func (s *appState) quickSavePreset() {
 	opts := s.currentLaunchOptions()
 	apk := strings.TrimSpace(opts.APK)
 	if apk == "" {
-		s.showNotice(ui.ToastWarning, "缺少 APK 路径", "请先填写 APK / splits 目录路径再保存。")
+		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("请先填写 APK / splits 目录路径再保存。"))
 		return
 	}
 	name := strings.TrimSpace(s.presetName.GetUntracked())
@@ -779,24 +779,24 @@ func (s *appState) quickSavePreset() {
 	}
 	next, saved := apksim.UpsertPreset(s.presets.GetUntracked(), name, opts, time.Now())
 	s.persistPresets(next)
-	s.showNotice(ui.ToastSuccess, "已保存启动配置", saved.Name)
+	s.showNotice(ui.ToastSuccess, s.t("已保存启动配置"), saved.Name)
 }
 
 func (s *appState) saveCurrentAsPreset() {
 	opts := s.currentLaunchOptions()
 	if strings.TrimSpace(opts.APK) == "" {
-		s.showNotice(ui.ToastWarning, "缺少 APK 路径", "请先填写 APK / splits 目录路径再保存预设。")
+		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("请先填写 APK / splits 目录路径再保存预设。"))
 		return
 	}
 	next, saved := apksim.UpsertPreset(s.presets.GetUntracked(), s.presetName.GetUntracked(), opts, time.Now())
 	s.persistPresets(next)
 	s.presetName.Set("")
-	s.showNotice(ui.ToastSuccess, "已保存启动预设", saved.Name)
+	s.showNotice(ui.ToastSuccess, s.t("已保存启动预设"), saved.Name)
 }
 
 func (s *appState) applyPreset(p apksim.LaunchPreset) {
 	s.applyPresetSilent(p)
-	s.showNotice(ui.ToastInfo, "已载入预设", p.Name)
+	s.showNotice(ui.ToastInfo, s.t("已载入预设"), p.Name)
 }
 
 func (s *appState) resetLaunchForm() {
@@ -901,14 +901,14 @@ func (s *appState) launchPreset(p apksim.LaunchPreset) {
 
 func (s *appState) requestDeletePreset(p apksim.LaunchPreset) {
 	s.confirm.Set(&confirmAction{
-		Title:       "确认删除启动预设",
-		Description: fmt.Sprintf("将删除预设「%s」（不影响任何数据槽或 APK 文件）。", p.Name),
-		ActionLabel: "删除预设",
+		Title:       s.t("确认删除启动预设"),
+		Description: fmt.Sprintf(s.t("将删除预设「%s」（不影响任何数据槽或 APK 文件）。"), p.Name),
+		ActionLabel: s.t("删除预设"),
 		Danger:      true,
 		Run: func() {
 			next := apksim.DeletePreset(s.presets.GetUntracked(), p.ID)
 			s.persistPresets(next)
-			s.showNotice(ui.ToastSuccess, "已删除预设", p.Name)
+			s.showNotice(ui.ToastSuccess, s.t("已删除预设"), p.Name)
 		},
 	})
 }
@@ -924,7 +924,7 @@ func (s *appState) handleFileDrop(uris []string) {
 	s.dragActive.Set(false)
 	path, err := apksim.ResolveDroppedAPK(uris)
 	if err != nil {
-		s.showNotice(ui.ToastWarning, "无法识别拖拽文件", err.Error())
+		s.showNotice(ui.ToastWarning, s.t("无法识别拖拽文件"), err.Error())
 		return
 	}
 	s.resetLaunchForm()
@@ -1169,7 +1169,7 @@ func (s *appState) launchNewAppInstance(app apksim.AppEntry, slotPrefix string, 
 	trimmed := strings.TrimSpace(slotPrefix)
 	if trimmed != "" {
 		if !apksim.IsValidSlotPrefix(trimmed) {
-			s.showNotice(ui.ToastWarning, "数据槽前缀无效", "请使用小写字母开头、仅含 [a-z0-9] 且长度 1-16 的名称（例如 dev1），不要包含连字符。")
+			s.showNotice(ui.ToastWarning, s.t("数据槽前缀无效"), s.t("请使用小写字母开头、仅含 [a-z0-9] 且长度 1-16 的名称（例如 dev1），不要包含连字符。"))
 			return
 		}
 		opts.DataSlots = trimmed
@@ -1192,7 +1192,7 @@ func (s *appState) launchAppInSlot(app apksim.AppEntry, slot apksim.SlotInfo) {
 	s.dataSlots.Set(opts.DataSlots)
 	s.fresh.Set(false)
 	if prefix == "" && slot.Name != "" && slot.Name != "default" && !strings.HasPrefix(slot.Name, "instance-") {
-		s.showNotice(ui.ToastInfo, "使用默认槽池启动", fmt.Sprintf("槽名 %s 不符合 --data-slots 前缀规则，已改用默认槽池。", slot.Name))
+		s.showNotice(ui.ToastInfo, s.t("使用默认槽池启动"), fmt.Sprintf(s.t("槽名 %s 不符合 --data-slots 前缀规则，已改用默认槽池。"), slot.Name))
 	}
 	s.launchWithConfirm(opts)
 }
@@ -1202,9 +1202,9 @@ func (s *appState) requestStopAllForApp(app apksim.AppEntry, insts []apksim.Inst
 		return
 	}
 	s.confirm.Set(&confirmAction{
-		Title:       fmt.Sprintf("确认停止 %s 的全部 %d 个实例", app.Label, len(insts)),
-		Description: "将逐个通过 adb emu kill 或控制口 quit 安全退出（不会调用裸 pkill java），未落盘状态可能丢失。",
-		ActionLabel: "停止全部",
+		Title:       fmt.Sprintf(s.t("确认停止 %s 的全部 %d 个实例"), app.Label, len(insts)),
+		Description: s.t("将逐个通过 adb emu kill 或控制口 quit 安全退出（不会调用裸 pkill java），未落盘状态可能丢失。"),
+		ActionLabel: s.t("停止全部"),
 		Danger:      true,
 		Run: func() {
 			go func() {
@@ -1221,9 +1221,9 @@ func (s *appState) requestStopAllForApp(app apksim.AppEntry, insts []apksim.Inst
 				}
 				s.cx.Post(func() {
 					if firstErr != nil {
-						s.showNotice(ui.ToastWarning, fmt.Sprintf("已停止 %d/%d 个实例", stopped, len(insts)), firstErr.Error())
+						s.showNotice(ui.ToastWarning, fmt.Sprintf(s.t("已停止 %d/%d 个实例"), stopped, len(insts)), firstErr.Error())
 					} else {
-						s.showNotice(ui.ToastSuccess, "已发送全部停止指令", fmt.Sprintf("%s（共 %d 个实例）", app.Label, stopped))
+						s.showNotice(ui.ToastSuccess, s.t("已发送全部停止指令"), fmt.Sprintf(s.t("%s（共 %d 个实例）"), app.Label, stopped))
 					}
 					time.AfterFunc(800*time.Millisecond, s.refresh)
 				})
@@ -1313,25 +1313,25 @@ func (s *appState) currentLaunchOptions() apksim.LaunchOptions {
 func (s *appState) runCompat() {
 	apk := strings.TrimSpace(s.apkPath.GetUntracked())
 	if apk == "" {
-		s.showNotice(ui.ToastWarning, "缺少 APK 路径", "请先填写 APK / .apks / .xapk / splits 目录路径。")
+		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("请先填写 APK / .apks / .xapk / splits 目录路径。"))
 		return
 	}
 	s.compatLoading.Set(true)
 	s.compatError.Set("")
-	s.updatePipeline(0, stepRunning, "正在执行 compat --json", "")
+	s.updatePipeline(0, stepRunning, s.t("正在执行 compat --json"), "")
 	go func() {
 		report, err := apksim.RunCompat(context.Background(), s.env, apk)
 		s.cx.Post(func() {
 			s.compatLoading.Set(false)
 			if err != nil {
 				s.compatError.Set(err.Error())
-				s.updatePipeline(0, stepFailed, "静态预检出错", err.Error())
-				s.showNotice(ui.ToastError, "compat 预检失败", err.Error())
+				s.updatePipeline(0, stepFailed, s.t("静态预检出错"), err.Error())
+				s.showNotice(ui.ToastError, s.t("compat 预检失败"), err.Error())
 				return
 			}
 			s.compatReport.Set(report)
 			s.updatePipeline(0, stepDone, fmt.Sprintf("%s · min API %d / target %d", report.Package, report.MinSDK, report.TargetSDK), "")
-			s.showNotice(ui.ToastSuccess, "compat 预检完成", fmt.Sprintf("检测到 %d 个 finding（likely blocker 仅为静态预测）", len(report.Findings)))
+			s.showNotice(ui.ToastSuccess, s.t("compat 预检完成"), fmt.Sprintf(s.t("检测到 %d 个 finding（likely blocker 仅为静态预测）"), len(report.Findings)))
 		})
 	}()
 }
@@ -1351,7 +1351,7 @@ func (s *appState) updatePipeline(idx int, state uint8, detail, errMsg string) {
 
 func (s *appState) launchWithConfirm(opts apksim.LaunchOptions) {
 	if strings.TrimSpace(opts.APK) == "" {
-		s.showNotice(ui.ToastWarning, "缺少 APK 路径", "请先填写 APK 路径再启动。")
+		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("请先填写 APK 路径再启动。"))
 		return
 	}
 	if opts.Fresh {
@@ -1360,9 +1360,9 @@ func (s *appState) launchWithConfirm(opts apksim.LaunchOptions) {
 			slotDesc = opts.DataSlots + "-N"
 		}
 		s.confirm.Set(&confirmAction{
-			Title:       "确认带 --fresh 启动",
-			Description: fmt.Sprintf("将清空本次分配的数据槽（%s）内的 app 数据、/sdcard 和 Settings；其它槽不受影响。", slotDesc),
-			ActionLabel: "清空并启动",
+			Title:       s.t("确认带 --fresh 启动"),
+			Description: fmt.Sprintf(s.t("将清空本次分配的数据槽（%s）内的 app 数据、/sdcard 和 Settings；其它槽不受影响。"), slotDesc),
+			ActionLabel: s.t("清空并启动"),
 			Danger:      true,
 			Run:         func() { s.startOne(opts) },
 		})
@@ -1377,36 +1377,36 @@ func (s *appState) startOne(opts apksim.LaunchOptions) {
 	if opts.DataSlots != "" {
 		slotName = opts.DataSlots + "-N"
 	}
-	s.updatePipeline(1, stepDone, "目标数据槽: "+slotName, "")
-	s.updatePipeline(2, stepRunning, "正在启动 apksim 子进程", "")
+	s.updatePipeline(1, stepDone, s.t("目标数据槽: ")+slotName, "")
+	s.updatePipeline(2, stepRunning, s.t("正在启动 apksim 子进程"), "")
 
 	mp, err := s.procs.Start(s.env, opts, func(line string) {
 		s.appendLogSource(apksim.LogSourceProcess, line)
 	}, func(pid int, waitErr error) {
 		s.cx.Post(func() {
 			if waitErr != nil {
-				s.showNotice(ui.ToastWarning, fmt.Sprintf("实例 %d 已退出", pid), waitErr.Error())
+				s.showNotice(ui.ToastWarning, fmt.Sprintf(s.t("实例 %d 已退出"), pid), waitErr.Error())
 			}
 			s.refresh()
 		})
 	})
 	if err != nil {
-		s.updatePipeline(2, stepFailed, "启动失败", err.Error())
-		s.showNotice(ui.ToastError, "启动失败", err.Error())
+		s.updatePipeline(2, stepFailed, s.t("启动失败"), err.Error())
+		s.showNotice(ui.ToastError, s.t("启动失败"), err.Error())
 		return
 	}
 
-	s.updatePipeline(2, stepDone, fmt.Sprintf("PID %d 已启动", mp.PID), "")
-	s.updatePipeline(3, stepRunning, "等待首帧标记文件", "")
-	s.updatePipeline(4, stepRunning, "等待端口写入", "")
+	s.updatePipeline(2, stepDone, fmt.Sprintf(s.t("PID %d 已启动"), mp.PID), "")
+	s.updatePipeline(3, stepRunning, s.t("等待首帧标记文件"), "")
+	s.updatePipeline(4, stepRunning, s.t("等待端口写入"), "")
 	s.launchSheetOpen.Set(false)
 	s.setSection(navInstances)
 	s.setInstanceTab("logs")
-	hint := fmt.Sprintf("PID %d，已自动注入 TMPDIR=/tmp", mp.PID)
+	hint := fmt.Sprintf(s.t("PID %d，已自动注入 TMPDIR=/tmp"), mp.PID)
 	if opts.WindowMode == "" || opts.WindowMode == "canvas" {
-		hint += " · 请在 macOS 菜单栏 stack 图标点 Show 查看画面，或前往「流媒体服务」开启在线预览"
+		hint += s.t(" · 请在 macOS 菜单栏 stack 图标点 Show 查看画面，或前往「流媒体服务」开启在线预览")
 	}
-	s.showNotice(ui.ToastSuccess, "已启动实例", hint)
+	s.showNotice(ui.ToastSuccess, s.t("已启动实例"), hint)
 
 	go s.pollStartup(mp.PID)
 }
@@ -1427,7 +1427,7 @@ func (s *appState) pollStartup(pid int) {
 			s.cx.Post(func() {
 				s.selectedPID.Set(m.PID)
 				if m.FirstFrame {
-					s.updatePipeline(3, stepDone, "首帧已就绪", "")
+					s.updatePipeline(3, stepDone, s.t("首帧已就绪"), "")
 				}
 				if m.AdbPort > 0 || m.ControlPort > 0 {
 					s.updatePipeline(4, stepDone, fmt.Sprintf("adb:%d control:%d", m.AdbPort, m.ControlPort), "")
@@ -1441,34 +1441,34 @@ func (s *appState) pollStartup(pid int) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	s.cx.Post(func() {
-		s.updatePipeline(3, stepFailed, "首帧等待超时", "请检查 logcat 或 --timeout / 兼容性报告")
+		s.updatePipeline(3, stepFailed, s.t("首帧等待超时"), s.t("请检查 logcat 或 --timeout / 兼容性报告"))
 		steps := s.pipeline.GetUntracked()
 		if len(steps) > 4 && steps[4].State == stepRunning {
-			s.updatePipeline(4, stepSkipped, "已跳过（首帧超时）", "")
+			s.updatePipeline(4, stepSkipped, s.t("已跳过（首帧超时）"), "")
 		}
 		s.refresh()
 	})
 }
 
 func (s *appState) requestStop(inst apksim.Instance) {
-	method := "控制口 quit"
+	method := s.t("控制口 quit")
 	if strings.HasPrefix(inst.AdbSerial, "emulator-") {
 		method = fmt.Sprintf("adb -s %s emu kill", inst.AdbSerial)
 	}
 	s.confirm.Set(&confirmAction{
-		Title:       fmt.Sprintf("确认停止实例 PID %d", inst.PID),
-		Description: fmt.Sprintf("将通过 %s 安全退出 %s（不会调用裸 pkill java），该实例未落盘状态可能丢失。", method, inst.APKName),
-		ActionLabel: "停止实例",
+		Title:       fmt.Sprintf(s.t("确认停止实例 PID %d"), inst.PID),
+		Description: fmt.Sprintf(s.t("将通过 %s 安全退出 %s（不会调用裸 pkill java），该实例未落盘状态可能丢失。"), method, inst.APKName),
+		ActionLabel: s.t("停止实例"),
 		Danger:      true,
 		Run: func() {
 			go func() {
 				msg, err := apksim.StopInstance(s.env, inst)
 				s.cx.Post(func() {
 					if err != nil {
-						s.showNotice(ui.ToastError, "停止失败", err.Error())
+						s.showNotice(ui.ToastError, s.t("停止失败"), err.Error())
 						return
 					}
-					s.showNotice(ui.ToastSuccess, "已发送停止指令", msg)
+					s.showNotice(ui.ToastSuccess, s.t("已发送停止指令"), msg)
 					time.AfterFunc(800*time.Millisecond, s.refresh)
 				})
 			}()
@@ -1478,16 +1478,16 @@ func (s *appState) requestStop(inst apksim.Instance) {
 
 func (s *appState) requestDeleteSlot(slot apksim.SlotInfo) {
 	s.confirm.Set(&confirmAction{
-		Title:       fmt.Sprintf("确认删除数据槽 %s/%s", slot.Package, slot.Name),
-		Description: "将永久删除该槽目录及其配套 .device 目录（/sdcard 与 Settings）。此操作不可恢复，其它槽不受影响。",
-		ActionLabel: "删除数据槽",
+		Title:       fmt.Sprintf(s.t("确认删除数据槽 %s/%s"), slot.Package, slot.Name),
+		Description: s.t("将永久删除该槽目录及其配套 .device 目录（/sdcard 与 Settings）。此操作不可恢复，其它槽不受影响。"),
+		ActionLabel: s.t("删除数据槽"),
 		Danger:      true,
 		Run: func() {
 			if err := apksim.DeleteSlot(slot); err != nil {
-				s.showNotice(ui.ToastError, "删除失败", err.Error())
+				s.showNotice(ui.ToastError, s.t("删除失败"), err.Error())
 				return
 			}
-			s.showNotice(ui.ToastSuccess, "已删除数据槽", slot.Path)
+			s.showNotice(ui.ToastSuccess, s.t("已删除数据槽"), slot.Path)
 			s.refresh()
 		},
 	})
@@ -1496,7 +1496,7 @@ func (s *appState) requestDeleteSlot(slot apksim.SlotInfo) {
 func (s *appState) sendControlCommand(cmd string) {
 	inst := s.selectedInstance()
 	if inst == nil || inst.ControlPort == 0 {
-		s.showNotice(ui.ToastWarning, "无可用控制口", "请先选中一个启用了 --control 的运行中实例。")
+		s.showNotice(ui.ToastWarning, s.t("无可用控制口"), s.t("请先选中一个启用了 --control 的运行中实例。"))
 		return
 	}
 	s.controlCmd.Set(cmd)
@@ -1521,7 +1521,7 @@ func (s *appState) sendControlCommand(cmd string) {
 func (s *appState) takeShot() {
 	inst := s.selectedInstance()
 	if inst == nil || inst.ControlPort == 0 {
-		s.showNotice(ui.ToastWarning, "无可用控制口", "请先选中一个启用了 --control 的运行中实例。")
+		s.showNotice(ui.ToastWarning, s.t("无可用控制口"), s.t("请先选中一个启用了 --control 的运行中实例。"))
 		return
 	}
 	target := apksim.ControlShotPath(s.env, inst.PID)
@@ -1530,7 +1530,7 @@ func (s *appState) takeShot() {
 		if err != nil {
 			s.cx.Post(func() {
 				s.controlOutput.Set("error: " + err.Error())
-				s.showNotice(ui.ToastError, "截屏失败", err.Error())
+				s.showNotice(ui.ToastError, s.t("截屏失败"), err.Error())
 			})
 			return
 		}
@@ -1539,7 +1539,7 @@ func (s *appState) takeShot() {
 			s.controlOutput.Set(fmt.Sprintf("> shot %s\n%s", target, reply))
 			if statErr != nil || info.Size() == 0 {
 				s.shotPath.Set("")
-				s.showNotice(ui.ToastWarning, "截屏文件无效", "未生成非空截图文件。")
+				s.showNotice(ui.ToastWarning, s.t("截屏文件无效"), s.t("未生成非空截图文件。"))
 				return
 			}
 			s.shotPath.Set(target)
@@ -1608,7 +1608,7 @@ func (s *appState) startLogcatFor(inst apksim.Instance) {
 				s.logRunning.Set(false)
 			}
 			if err != nil && ctx.Err() == nil {
-				s.showNotice(ui.ToastWarning, "logcat 已断开", err.Error())
+				s.showNotice(ui.ToastWarning, s.t("logcat 已断开"), err.Error())
 			}
 		})
 	}()
@@ -1622,7 +1622,7 @@ func (s *appState) toggleLogcat() {
 	}
 	inst := s.selectedInstance()
 	if inst == nil || inst.AdbSerial == "" {
-		s.showNotice(ui.ToastWarning, "无可用 adb serial", "请先选中启用了 --adb 的实例。")
+		s.showNotice(ui.ToastWarning, s.t("无可用 adb serial"), s.t("请先选中启用了 --adb 的实例。"))
 		return
 	}
 	s.logAutoCollect.Set(true)
@@ -1641,7 +1641,7 @@ func (s *appState) stopLogcat() {
 func (s *appState) startServe() {
 	port, err := strconv.Atoi(strings.TrimSpace(s.servePort.GetUntracked()))
 	if err != nil || port <= 0 || port > 65535 {
-		s.showNotice(ui.ToastWarning, "端口无效", "请输入 1-65535 之间的监听端口。")
+		s.showNotice(ui.ToastWarning, s.t("端口无效"), s.t("请输入 1-65535 之间的监听端口。"))
 		return
 	}
 	_ = s.persistServeConfig(false)
@@ -1683,47 +1683,47 @@ func (s *appState) startServe() {
 			s.serveRunning.Set(false)
 			s.serveURL.Set("")
 			if exitErr != nil {
-				s.showNotice(ui.ToastWarning, "apksim serve 已退出", exitErr.Error())
+				s.showNotice(ui.ToastWarning, s.t("apksim serve 已退出"), exitErr.Error())
 			}
 		})
 	})
 	if err != nil {
-		s.showNotice(ui.ToastError, "启动 apksim serve 失败", err.Error())
+		s.showNotice(ui.ToastError, s.t("启动 apksim serve 失败"), err.Error())
 		return
 	}
 	s.serveRunning.Set(true)
 	s.serveURL.Set(u)
-	s.showNotice(ui.ToastSuccess, "apksim serve 已启动", u)
+	s.showNotice(ui.ToastSuccess, s.t("apksim serve 已启动"), u)
 }
 
 func (s *appState) stopServe() {
 	s.serve.Stop()
 	s.serveRunning.Set(false)
 	s.serveURL.Set("")
-	s.showNotice(ui.ToastInfo, "已停止 apksim serve", "")
+	s.showNotice(ui.ToastInfo, s.t("已停止 apksim serve"), "")
 }
 
 func (s *appState) saveServeConfig() {
 	portText := strings.TrimSpace(s.servePort.GetUntracked())
 	port, err := strconv.Atoi(portText)
 	if err != nil || port <= 0 || port > 65535 {
-		s.showNotice(ui.ToastWarning, "端口无效", "请输入 1-65535 之间的监听端口。")
+		s.showNotice(ui.ToastWarning, s.t("端口无效"), s.t("请输入 1-65535 之间的监听端口。"))
 		return
 	}
 	if brText := strings.TrimSpace(s.serveBitrate.GetUntracked()); brText != "" {
 		if br, err := strconv.Atoi(brText); err != nil || br <= 0 {
-			s.showNotice(ui.ToastWarning, "码率无效", "请输入大于 0 的整数 KBPS，或留空使用默认值。")
+			s.showNotice(ui.ToastWarning, s.t("码率无效"), s.t("请输入大于 0 的整数 KBPS，或留空使用默认值。"))
 			return
 		}
 	}
 	if qText := strings.TrimSpace(s.serveQuality.GetUntracked()); qText != "" {
 		if q, err := strconv.Atoi(qText); err != nil || q <= 0 {
-			s.showNotice(ui.ToastWarning, "画质无效", "请输入大于 0 的整数，或留空使用默认值。")
+			s.showNotice(ui.ToastWarning, s.t("画质无效"), s.t("请输入大于 0 的整数，或留空使用默认值。"))
 			return
 		}
 	}
 	if err := s.persistServeConfig(true); err != nil {
-		s.showNotice(ui.ToastError, "保存配置失败", err.Error())
+		s.showNotice(ui.ToastError, s.t("保存配置失败"), err.Error())
 	}
 }
 
@@ -1746,7 +1746,7 @@ func (s *appState) persistServeConfig(notify bool) error {
 		return err
 	}
 	if notify {
-		s.showNotice(ui.ToastSuccess, "已保存流媒体配置", fmt.Sprintf("端口 %s · %s", cfg.Port, cfg.Codec))
+		s.showNotice(ui.ToastSuccess, s.t("已保存流媒体配置"), fmt.Sprintf(s.t("端口 %s · %s"), cfg.Port, cfg.Codec))
 	}
 	return nil
 }
@@ -1757,7 +1757,7 @@ func (s *appState) openServeURL() {
 		return
 	}
 	if err := apksim.OpenBrowserURL(u); err != nil {
-		s.showNotice(ui.ToastError, "打开画面失败", err.Error())
+		s.showNotice(ui.ToastError, s.t("打开画面失败"), err.Error())
 	}
 }
 
@@ -1884,11 +1884,11 @@ func (s *appState) openDatabaseForTarget(pkg, slot, apkPath, apkName string) {
 			target = strings.TrimSpace(apkName)
 		}
 		if target == "" {
-			target = "当前应用"
+			target = s.t("当前应用")
 		} else if slot != "" {
 			target += " / " + slot
 		}
-		s.showNotice(ui.ToastInfo, "未找到对应数据库", target)
+		s.showNotice(ui.ToastInfo, s.t("未找到对应数据库"), target)
 	}
 	s.slotsTab.Set("db")
 	s.section.Set(navSlots)
@@ -1923,11 +1923,11 @@ func (s *appState) runDBSQL() {
 	dbPath := s.selectedDB.GetUntracked()
 	query := strings.TrimSpace(s.dbSQL.GetUntracked())
 	if dbPath == "" {
-		s.showNotice(ui.ToastWarning, "未选择数据库", "请先选择一个 SQLite 数据库文件。")
+		s.showNotice(ui.ToastWarning, s.t("未选择数据库"), s.t("请先选择一个 SQLite 数据库文件。"))
 		return
 	}
 	if query == "" {
-		s.showNotice(ui.ToastWarning, "SQL 为空", "请输入只读 SELECT 查询。")
+		s.showNotice(ui.ToastWarning, s.t("SQL 为空"), s.t("请输入只读 SELECT 查询。"))
 		return
 	}
 	s.dbError.Set("")
@@ -1970,7 +1970,7 @@ func (s *appState) setDBColWidth(col string, w core.Points) {
 func (s *appState) runAdbAction(title string, fn func(serial string) (string, error)) {
 	inst := s.selectedInstance()
 	if inst == nil || inst.AdbSerial == "" {
-		s.showNotice(ui.ToastWarning, "无可用 adb serial", "请先选中启用了 --adb 的运行中实例。")
+		s.showNotice(ui.ToastWarning, s.t("无可用 adb serial"), s.t("请先选中启用了 --adb 的运行中实例。"))
 		return
 	}
 	serial := inst.AdbSerial
@@ -1978,8 +1978,8 @@ func (s *appState) runAdbAction(title string, fn func(serial string) (string, er
 		out, err := fn(serial)
 		s.cx.Post(func() {
 			if err != nil {
-				s.adbOutput.Set("错误: " + err.Error())
-				s.showNotice(ui.ToastError, title+" 失败", err.Error())
+				s.adbOutput.Set(s.t("错误: ") + err.Error())
+				s.showNotice(ui.ToastError, title+s.t(" 失败"), err.Error())
 				return
 			}
 			if out == "" {
@@ -1992,21 +1992,21 @@ func (s *appState) runAdbAction(title string, fn func(serial string) (string, er
 }
 
 func (s *appState) runAdbKey(label string, keyCode int) {
-	s.runAdbAction("按键 "+label, func(serial string) (string, error) {
+	s.runAdbAction(s.t("按键 ")+label, func(serial string) (string, error) {
 		return apksim.AdbKeyEvent(s.env, serial, keyCode)
 	})
 }
 
 func (s *appState) runAdbInputText() {
 	text := s.adbText.GetUntracked()
-	s.runAdbAction("输入文本", func(serial string) (string, error) {
+	s.runAdbAction(s.t("输入文本"), func(serial string) (string, error) {
 		return apksim.AdbInputText(s.env, serial, text)
 	})
 }
 
 func (s *appState) runAdbOpenURL() {
 	rawURL := s.adbURL.GetUntracked()
-	s.runAdbAction("打开链接", func(serial string) (string, error) {
+	s.runAdbAction(s.t("打开链接"), func(serial string) (string, error) {
 		return apksim.AdbOpenURL(s.env, serial, rawURL)
 	})
 }
@@ -2014,11 +2014,11 @@ func (s *appState) runAdbOpenURL() {
 func (s *appState) runAdbForceStop() {
 	inst := s.selectedInstance()
 	if inst == nil {
-		s.showNotice(ui.ToastWarning, "未选中实例", "请先选择一个运行中实例。")
+		s.showNotice(ui.ToastWarning, s.t("未选中实例"), s.t("请先选择一个运行中实例。"))
 		return
 	}
 	pkg := inst.Package
-	s.runAdbAction("强停应用", func(serial string) (string, error) {
+	s.runAdbAction(s.t("强停应用"), func(serial string) (string, error) {
 		return apksim.AdbForceStop(s.env, serial, pkg)
 	})
 }
@@ -2026,18 +2026,18 @@ func (s *appState) runAdbForceStop() {
 func (s *appState) requestAdbClearData() {
 	inst := s.selectedInstance()
 	if inst == nil || inst.Package == "" {
-		s.showNotice(ui.ToastWarning, "无法清空数据", "请先选中包含包名的运行中实例。")
+		s.showNotice(ui.ToastWarning, s.t("无法清空数据"), s.t("请先选中包含包名的运行中实例。"))
 		return
 	}
 	pkg := inst.Package
 	serial := inst.AdbSerial
 	s.confirm.Set(&confirmAction{
-		Title:       "确认清空应用数据",
-		Description: fmt.Sprintf("将对 %s（%s）执行 pm clear，该实例内的应用缓存与登录态将被清空且不可恢复。", pkg, serial),
-		ActionLabel: "清空数据",
+		Title:       s.t("确认清空应用数据"),
+		Description: fmt.Sprintf(s.t("将对 %s（%s）执行 pm clear，该实例内的应用缓存与登录态将被清空且不可恢复。"), pkg, serial),
+		ActionLabel: s.t("清空数据"),
 		Danger:      true,
 		Run: func() {
-			s.runAdbAction("清空应用数据", func(ser string) (string, error) {
+			s.runAdbAction(s.t("清空应用数据"), func(ser string) (string, error) {
 				return apksim.AdbClearData(s.env, ser, pkg)
 			})
 		},
@@ -2046,7 +2046,7 @@ func (s *appState) requestAdbClearData() {
 
 func (s *appState) runAdbPushFile() {
 	local := s.adbLocalFile.GetUntracked()
-	s.runAdbAction("推送到 /sdcard/", func(serial string) (string, error) {
+	s.runAdbAction(s.t("推送到 /sdcard/"), func(serial string) (string, error) {
 		return apksim.AdbPushFile(s.env, serial, local, "/sdcard/")
 	})
 }
@@ -2061,7 +2061,7 @@ func (s *appState) runAdbShellCustom() {
 	raw := strings.TrimSpace(s.adbShellCmd.GetUntracked())
 	args := strings.Fields(raw)
 	if len(args) == 0 {
-		s.showNotice(ui.ToastWarning, "命令为空", "请输入 shell 子命令，例如 getprop ro.build.version.release。")
+		s.showNotice(ui.ToastWarning, s.t("命令为空"), s.t("请输入 shell 子命令，例如 getprop ro.build.version.release。"))
 		return
 	}
 	s.runAdbAction("Shell", func(serial string) (string, error) {
