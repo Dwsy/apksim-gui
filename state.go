@@ -1,0 +1,1605 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/dengwenyu/apksim-gui/internal/apksim"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/ui"
+)
+
+const (
+	navApps      = "apps"
+	navInstances = "instances"
+	navMirror    = "mirror"
+	navSlots     = "slots"
+	navSettings  = "settings"
+)
+
+type noticeMsg struct {
+	Kind   ui.ToastType
+	Title  string
+	Detail string
+}
+
+type pipelineStep struct {
+	Title  string
+	Detail string
+	Error  string
+	State  uint8 // 0=ready, 1=running, 2=done, 3=failed, 4=skipped
+}
+
+const (
+	stepReady   uint8 = 0
+	stepRunning uint8 = 1
+	stepDone    uint8 = 2
+	stepFailed  uint8 = 3
+	stepSkipped uint8 = 4
+)
+
+type confirmAction struct {
+	Title       string
+	Description string
+	ActionLabel string
+	Danger      bool
+	Run         func()
+}
+
+// sliceSignal 封装非 comparable 切片的响应式读写，通过单调递增版本号触发依赖重算。
+type sliceSignal[T any] struct {
+	mu    sync.Mutex
+	items []T
+	ver   *core.Signal[int]
+}
+
+func newSliceSignal[T any](cx *core.Scope, initial []T) *sliceSignal[T] {
+	return &sliceSignal[T]{items: initial, ver: core.NewSignal(cx, 0)}
+}
+
+func (s *sliceSignal[T]) Get() []T {
+	_ = s.ver.Get()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.items
+}
+
+func (s *sliceSignal[T]) GetUntracked() []T {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.items
+}
+
+func (s *sliceSignal[T]) Set(items []T) {
+	s.mu.Lock()
+	s.items = items
+	s.mu.Unlock()
+	s.ver.Update(func(n int) int { return n + 1 })
+}
+
+type appState struct {
+	cx    *core.Scope
+	env   apksim.EnvInfo
+	procs *apksim.ProcessManager
+	serve *apksim.ServeManager
+
+	section         *core.Signal[string]
+	instanceTab     *core.Signal[string]
+	launchSheetOpen *core.Signal[bool]
+	appearance      *core.Signal[core.Appearance]
+	search          *core.Signal[string]
+
+	instances    *sliceSignal[apksim.Instance]
+	selectedPID  *core.Signal[int]
+	apps         *sliceSignal[apksim.AppEntry]
+	appSearch    *core.Signal[string]
+	appsLoading  *core.Signal[bool]
+	selectedAppKey  *core.Signal[string]
+	multiSlotPrefix *core.Signal[string]
+	multiFresh      *core.Signal[bool]
+	slots        *sliceSignal[apksim.SlotInfo]
+	selectedSlot *core.Signal[string]
+
+	// Database inspector (read-only sqlite3)
+	slotsTab      *core.Signal[string]
+	databases     *sliceSignal[apksim.DatabaseInfo]
+	selectedDB    *core.Signal[string]
+	dbTables      *sliceSignal[string]
+	selectedTable *core.Signal[string]
+	dbSQL         *core.Signal[string]
+	dbResult      *core.Signal[*apksim.DBQueryResult]
+	dbError       *core.Signal[string]
+
+	// Launch form signals
+	launchTab    *core.Signal[string]
+	presets      *sliceSignal[apksim.LaunchPreset]
+	presetName   *core.Signal[string]
+	apkPath        *core.Signal[string]
+	activity       *core.Signal[string]
+	device         *core.Signal[string]
+	fold           *core.Signal[string]
+	fontScale      *core.Signal[string]
+	windowMode     *core.Signal[string]
+	floatOnTop     *core.Signal[bool]
+	launchAppear   *core.Signal[string]
+	locale         *core.Signal[string]
+	timezone       *core.Signal[string]
+	adbMode        *core.Signal[string]
+	controlMode    *core.Signal[string]
+	dataSlots      *core.Signal[string]
+	fresh          *core.Signal[bool]
+	serial         *core.Signal[string]
+	enableLogcat   *core.Signal[bool]
+	networkProfile *core.Signal[string]
+	noNetwork      *core.Signal[bool]
+	noSandbox      *core.Signal[bool]
+	noRelaunch     *core.Signal[bool]
+	debugPort      *core.Signal[string]
+	uiInspect      *core.Signal[string]
+	recChannels    *core.Signal[string]
+	anrTimeout     *core.Signal[string]
+	timeoutSec     *core.Signal[string]
+	moveSharedData *core.Signal[bool]
+	skipLibraries  *sliceSignal[string]
+	newSkipLibrary *core.Signal[string]
+
+	dataFiles   *sliceSignal[string]
+	sdcardFiles *sliceSignal[string]
+	settings    *sliceSignal[string]
+	broadcasts  *sliceSignal[string]
+
+	newDataFile   *core.Signal[string]
+	newSdcardFile *core.Signal[string]
+	newSetting    *core.Signal[string]
+	newBroadcast  *core.Signal[string]
+
+	compatReport  *core.Signal[*apksim.CompatReport]
+	compatLoading *core.Signal[bool]
+	compatError   *core.Signal[string]
+
+	pipeline *sliceSignal[pipelineStep]
+
+	// Control panel
+	controlCmd    *core.Signal[string]
+	controlOutput *core.Signal[string]
+	shotPath      *core.Signal[string]
+
+	// apksim serve & ADB workbench
+	servePort        *core.Signal[string]
+	serveCodec       *core.Signal[string]
+	serveBitrate     *core.Signal[string]
+	serveQuality     *core.Signal[string]
+	serveAllowLogcat *core.Signal[bool]
+	serveRunning     *core.Signal[bool]
+	serveURL         *core.Signal[string]
+	serveLogs        *sliceSignal[string]
+	adbText          *core.Signal[string]
+	adbURL           *core.Signal[string]
+	adbLocalFile     *core.Signal[string]
+	adbShellCmd      *core.Signal[string]
+	adbOutput        *core.Signal[string]
+
+	// Logcat
+	logEntries      *sliceSignal[apksim.LogEntry]
+	logFilter       *core.Signal[string]
+	logSourceFilter *core.Signal[string]
+	logLevelFilter  *core.Signal[string]
+	logViewMode     *core.Signal[string]
+	logAutoCollect  *core.Signal[bool]
+	logRunning      *core.Signal[bool]
+	logCancel       context.CancelFunc
+	logActivePID    int
+
+	// Notifications and confirmations
+	dragActive *core.Signal[bool]
+	notice     *core.Signal[*noticeMsg]
+	confirm    *core.Signal[*confirmAction]
+
+	logMu sync.Mutex
+}
+
+const appearanceStorageKey = "appearance"
+const presetsStorageKey = "launch_presets"
+const serveConfigStorageKey = "serve_config"
+
+type savedServeConfig struct {
+	Port        string `json:"port"`
+	Codec       string `json:"codec"`
+	Bitrate     string `json:"bitrate"`
+	Quality     string `json:"quality"`
+	AllowLogcat bool   `json:"allowLogcat"`
+}
+
+func newAppState(cx *core.Scope) *appState {
+	env := apksim.DiscoverEnv()
+	savedAppear := core.AppearanceSystem
+	if raw, ok := cx.Storage().GetItem(appearanceStorageKey); ok {
+		switch raw {
+		case "light":
+			savedAppear = core.AppearanceLight
+		case "dark":
+			savedAppear = core.AppearanceDark
+		}
+	}
+	cx.SetAppearance(savedAppear)
+
+	var savedPresets []apksim.LaunchPreset
+	if raw, ok := cx.Storage().GetItem(presetsStorageKey); ok {
+		if decoded, err := apksim.UnmarshalPresets(raw); err == nil {
+			savedPresets = decoded
+		}
+	}
+
+	serveCfg := savedServeConfig{
+		Port:        "8765",
+		Codec:       "auto",
+		AllowLogcat: true,
+	}
+	if raw, ok := cx.Storage().GetItem(serveConfigStorageKey); ok {
+		var decoded savedServeConfig
+		if err := json.Unmarshal([]byte(raw), &decoded); err == nil {
+			if strings.TrimSpace(decoded.Port) != "" {
+				serveCfg.Port = strings.TrimSpace(decoded.Port)
+			}
+			switch strings.TrimSpace(decoded.Codec) {
+			case "auto", "h264", "vp9", "jpeg":
+				serveCfg.Codec = strings.TrimSpace(decoded.Codec)
+			}
+			serveCfg.Bitrate = strings.TrimSpace(decoded.Bitrate)
+			serveCfg.Quality = strings.TrimSpace(decoded.Quality)
+			serveCfg.AllowLogcat = decoded.AllowLogcat
+		}
+	}
+
+	defaults := apksim.DefaultLaunchOptions()
+	s := &appState{
+		cx:            cx,
+		env:           env,
+		procs:         apksim.NewProcessManager(),
+		serve:         apksim.NewServeManager(),
+		section:         core.NewSignal(cx, navApps),
+		instanceTab:     core.NewSignal(cx, "logs"),
+		launchSheetOpen: core.NewSignal(cx, false),
+		appearance:      core.NewSignal(cx, savedAppear),
+		search:          core.NewSignal(cx, ""),
+		instances:     newSliceSignal(cx, []apksim.Instance{}),
+		selectedPID:   core.NewSignal(cx, 0),
+		apps:          newSliceSignal(cx, []apksim.AppEntry{}),
+		appSearch:     core.NewSignal(cx, ""),
+		appsLoading:   core.NewSignal(cx, false),
+		selectedAppKey:  core.NewSignal(cx, ""),
+		multiSlotPrefix: core.NewSignal(cx, ""),
+		multiFresh:      core.NewSignal(cx, false),
+		slots:         newSliceSignal(cx, []apksim.SlotInfo{}),
+		selectedSlot:  core.NewSignal(cx, ""),
+		slotsTab:      core.NewSignal(cx, "db"),
+		databases:     newSliceSignal(cx, []apksim.DatabaseInfo{}),
+		selectedDB:    core.NewSignal(cx, ""),
+		dbTables:      newSliceSignal(cx, []string{}),
+		selectedTable: core.NewSignal(cx, ""),
+		dbSQL:         core.NewSignal(cx, ""),
+		dbResult:      core.NewSignal[*apksim.DBQueryResult](cx, nil),
+		dbError:       core.NewSignal(cx, ""),
+		launchTab:     core.NewSignal(cx, "general"),
+		presets:       newSliceSignal(cx, savedPresets),
+		presetName:    core.NewSignal(cx, ""),
+		apkPath:        core.NewSignal(cx, ""),
+		activity:       core.NewSignal(cx, ""),
+		device:         core.NewSignal(cx, defaults.Device),
+		fold:           core.NewSignal(cx, ""),
+		fontScale:      core.NewSignal(cx, ""),
+		windowMode:     core.NewSignal(cx, defaults.WindowMode),
+		floatOnTop:     core.NewSignal(cx, false),
+		launchAppear:   core.NewSignal(cx, "system"),
+		locale:         core.NewSignal(cx, ""),
+		timezone:       core.NewSignal(cx, ""),
+		adbMode:        core.NewSignal(cx, defaults.AdbMode),
+		controlMode:    core.NewSignal(cx, defaults.ControlMode),
+		dataSlots:      core.NewSignal(cx, ""),
+		fresh:          core.NewSignal(cx, false),
+		serial:         core.NewSignal(cx, ""),
+		enableLogcat:   core.NewSignal(cx, false),
+		networkProfile: core.NewSignal(cx, "normal"),
+		noNetwork:      core.NewSignal(cx, false),
+		noSandbox:      core.NewSignal(cx, false),
+		noRelaunch:     core.NewSignal(cx, false),
+		debugPort:      core.NewSignal(cx, ""),
+		uiInspect:      core.NewSignal(cx, ""),
+		recChannels:    core.NewSignal(cx, ""),
+		anrTimeout:     core.NewSignal(cx, ""),
+		timeoutSec:     core.NewSignal(cx, ""),
+		moveSharedData: core.NewSignal(cx, false),
+		skipLibraries:  newSliceSignal(cx, []string{}),
+		newSkipLibrary: core.NewSignal(cx, ""),
+		dataFiles:     newSliceSignal(cx, []string{}),
+		sdcardFiles:   newSliceSignal(cx, []string{}),
+		settings:      newSliceSignal(cx, []string{}),
+		broadcasts:    newSliceSignal(cx, []string{}),
+		newDataFile:   core.NewSignal(cx, ""),
+		newSdcardFile: core.NewSignal(cx, ""),
+		newSetting:    core.NewSignal(cx, ""),
+		newBroadcast:  core.NewSignal(cx, ""),
+		compatReport:  core.NewSignal[*apksim.CompatReport](cx, nil),
+		compatLoading: core.NewSignal(cx, false),
+		compatError:   core.NewSignal(cx, ""),
+		pipeline:      newSliceSignal(cx, defaultPipeline()),
+		controlCmd:    core.NewSignal(cx, "ping"),
+		controlOutput: core.NewSignal(cx, ""),
+		shotPath:      core.NewSignal(cx, ""),
+		servePort:        core.NewSignal(cx, serveCfg.Port),
+		serveCodec:       core.NewSignal(cx, serveCfg.Codec),
+		serveBitrate:     core.NewSignal(cx, serveCfg.Bitrate),
+		serveQuality:     core.NewSignal(cx, serveCfg.Quality),
+		serveAllowLogcat: core.NewSignal(cx, serveCfg.AllowLogcat),
+		serveRunning:     core.NewSignal(cx, false),
+		serveURL:         core.NewSignal(cx, ""),
+		serveLogs:        newSliceSignal(cx, []string{}),
+		adbText:          core.NewSignal(cx, ""),
+		adbURL:           core.NewSignal(cx, ""),
+		adbLocalFile:     core.NewSignal(cx, ""),
+		adbShellCmd:      core.NewSignal(cx, "getprop ro.build.version.release"),
+		adbOutput:        core.NewSignal(cx, ""),
+		logEntries:      newSliceSignal(cx, []apksim.LogEntry{}),
+		logFilter:       core.NewSignal(cx, ""),
+		logSourceFilter: core.NewSignal(cx, "all"),
+		logLevelFilter:  core.NewSignal(cx, "all"),
+		logViewMode:     core.NewSignal(cx, "text"),
+		logAutoCollect:  core.NewSignal(cx, true),
+		logRunning:      core.NewSignal(cx, false),
+		dragActive:    core.NewSignal(cx, false),
+		notice:        core.NewSignal[*noticeMsg](cx, nil),
+		confirm:       core.NewSignal[*confirmAction](cx, nil),
+	}
+
+	pollCtx, pollCancel := context.WithCancel(context.Background())
+	cx.Cleanup(func() {
+		pollCancel()
+		s.stopLogcat()
+		s.serve.Stop()
+		s.procs.ShutdownAll()
+	})
+
+	s.refresh()
+	go s.autoRefreshInstances(pollCtx)
+	return s
+}
+
+func defaultPipeline() []pipelineStep {
+	return []pipelineStep{
+		{Title: "compat 预检", Detail: "静态检查 ABI、16KB 页与缺失符号", State: stepReady},
+		{Title: "分配数据槽", Detail: "default / instance-N / NAME-N", State: stepReady},
+		{Title: "启动进程", Detail: "自动注入 TMPDIR=/tmp", State: stepReady},
+		{Title: "首帧就绪", Detail: "等待 tmp/<PID>/first-frame", State: stepReady},
+		{Title: "adb / control 就绪", Detail: "读取调试端口与控制口", State: stepReady},
+	}
+}
+
+func (s *appState) setAppearance(a core.Appearance) {
+	s.appearance.Set(a)
+	s.cx.SetAppearance(a)
+	val := "system"
+	switch a {
+	case core.AppearanceLight:
+		val = "light"
+	case core.AppearanceDark:
+		val = "dark"
+	}
+	_ = s.cx.Storage().SetItem(appearanceStorageKey, val)
+}
+
+func (s *appState) showNotice(kind ui.ToastType, title, detail string) {
+	s.notice.Set(&noticeMsg{Kind: kind, Title: title, Detail: detail})
+}
+
+func (s *appState) persistPresets(list []apksim.LaunchPreset) {
+	raw, err := apksim.MarshalPresets(list)
+	if err != nil {
+		s.showNotice(ui.ToastError, "保存预设失败", err.Error())
+		return
+	}
+	if err := s.cx.Storage().SetItem(presetsStorageKey, raw); err != nil {
+		s.showNotice(ui.ToastError, "写入预设存储失败", err.Error())
+		return
+	}
+	s.presets.Set(list)
+	s.refreshApps()
+}
+
+func (s *appState) quickSavePreset() {
+	opts := s.currentLaunchOptions()
+	apk := strings.TrimSpace(opts.APK)
+	if apk == "" {
+		s.showNotice(ui.ToastWarning, "缺少 APK 路径", "请先填写 APK / splits 目录路径再保存。")
+		return
+	}
+	name := strings.TrimSpace(s.presetName.GetUntracked())
+	if name == "" {
+		for _, p := range s.presets.GetUntracked() {
+			if filepath.Clean(strings.TrimSpace(p.Options.APK)) == filepath.Clean(apk) {
+				name = p.Name
+				break
+			}
+		}
+	}
+	next, saved := apksim.UpsertPreset(s.presets.GetUntracked(), name, opts, time.Now())
+	s.persistPresets(next)
+	s.showNotice(ui.ToastSuccess, "已保存启动配置", saved.Name)
+}
+
+func (s *appState) saveCurrentAsPreset() {
+	opts := s.currentLaunchOptions()
+	if strings.TrimSpace(opts.APK) == "" {
+		s.showNotice(ui.ToastWarning, "缺少 APK 路径", "请先填写 APK / splits 目录路径再保存预设。")
+		return
+	}
+	next, saved := apksim.UpsertPreset(s.presets.GetUntracked(), s.presetName.GetUntracked(), opts, time.Now())
+	s.persistPresets(next)
+	s.presetName.Set("")
+	s.showNotice(ui.ToastSuccess, "已保存启动预设", saved.Name)
+}
+
+func (s *appState) applyPreset(p apksim.LaunchPreset) {
+	s.applyPresetSilent(p)
+	s.showNotice(ui.ToastInfo, "已载入预设", p.Name)
+}
+
+func (s *appState) resetLaunchForm() {
+	d := apksim.DefaultLaunchOptions()
+	s.presetName.Set("")
+	s.apkPath.Set("")
+	s.activity.Set("")
+	s.device.Set(d.Device)
+	s.fold.Set("")
+	s.fontScale.Set("")
+	s.windowMode.Set(d.WindowMode)
+	s.floatOnTop.Set(false)
+	s.launchAppear.Set("system")
+	s.locale.Set("")
+	s.timezone.Set("")
+	s.adbMode.Set(d.AdbMode)
+	s.controlMode.Set(d.ControlMode)
+	s.dataSlots.Set("")
+	s.fresh.Set(false)
+	s.serial.Set("")
+	s.enableLogcat.Set(false)
+	s.networkProfile.Set("normal")
+	s.noNetwork.Set(false)
+	s.noSandbox.Set(false)
+	s.noRelaunch.Set(false)
+	s.debugPort.Set("")
+	s.uiInspect.Set("")
+	s.recChannels.Set("")
+	s.anrTimeout.Set("")
+	s.timeoutSec.Set("")
+	s.moveSharedData.Set(false)
+	s.skipLibraries.Set([]string{})
+	s.newSkipLibrary.Set("")
+	s.dataFiles.Set([]string{})
+	s.sdcardFiles.Set([]string{})
+	s.settings.Set([]string{})
+	s.broadcasts.Set([]string{})
+	s.newDataFile.Set("")
+	s.newSdcardFile.Set("")
+	s.newSetting.Set("")
+	s.newBroadcast.Set("")
+	s.compatReport.Set(nil)
+	s.compatLoading.Set(false)
+	s.compatError.Set("")
+}
+
+func (s *appState) applyPresetSilent(p apksim.LaunchPreset) {
+	o := p.Options
+	appear := o.Appearance
+	if appear == "" {
+		appear = "system"
+	}
+	s.apkPath.Set(o.APK)
+	s.activity.Set(o.Activity)
+	s.device.Set(o.Device)
+	s.fold.Set(o.Fold)
+	s.fontScale.Set(o.FontScale)
+	s.windowMode.Set(o.WindowMode)
+	s.floatOnTop.Set(o.FloatOnTop)
+	s.launchAppear.Set(appear)
+	s.locale.Set(o.Locale)
+	s.timezone.Set(o.Timezone)
+	s.adbMode.Set(o.AdbMode)
+	s.controlMode.Set(o.ControlMode)
+	s.dataSlots.Set(o.DataSlots)
+	s.fresh.Set(o.Fresh)
+	s.serial.Set(o.Serial)
+	s.enableLogcat.Set(o.EnableLogcat)
+	netProf := o.NetworkProfile
+	if netProf == "" {
+		netProf = "normal"
+	}
+	s.networkProfile.Set(netProf)
+	s.noNetwork.Set(o.NoNetwork)
+	s.noSandbox.Set(o.NoSandbox)
+	s.noRelaunch.Set(o.NoRelaunch)
+	s.debugPort.Set(o.DebugPort)
+	s.uiInspect.Set(o.UIInspect)
+	s.recChannels.Set(o.RecChannels)
+	s.anrTimeout.Set(o.AnrTimeout)
+	s.timeoutSec.Set(o.TimeoutSec)
+	s.moveSharedData.Set(o.MoveSharedData)
+	s.skipLibraries.Set(append([]string{}, o.SkipLibraries...))
+	s.dataFiles.Set(append([]string{}, o.DataFiles...))
+	s.sdcardFiles.Set(append([]string{}, o.SdcardFiles...))
+	s.settings.Set(append([]string{}, o.Settings...))
+	s.broadcasts.Set(append([]string{}, o.Broadcasts...))
+	s.newSkipLibrary.Set("")
+	s.newDataFile.Set("")
+	s.newSdcardFile.Set("")
+	s.newSetting.Set("")
+	s.newBroadcast.Set("")
+	s.compatReport.Set(nil)
+	s.compatLoading.Set(false)
+	s.compatError.Set("")
+}
+
+func (s *appState) launchPreset(p apksim.LaunchPreset) {
+	s.applyPreset(p)
+	s.launchWithConfirm(p.Options)
+}
+
+func (s *appState) requestDeletePreset(p apksim.LaunchPreset) {
+	s.confirm.Set(&confirmAction{
+		Title:       "确认删除启动预设",
+		Description: fmt.Sprintf("将删除预设「%s」（不影响任何数据槽或 APK 文件）。", p.Name),
+		ActionLabel: "删除预设",
+		Danger:      true,
+		Run: func() {
+			next := apksim.DeletePreset(s.presets.GetUntracked(), p.ID)
+			s.persistPresets(next)
+			s.showNotice(ui.ToastSuccess, "已删除预设", p.Name)
+		},
+	})
+}
+
+func (s *appState) openLaunchSheet(tab string) {
+	if tab != "" {
+		s.launchTab.Set(tab)
+	}
+	s.launchSheetOpen.Set(true)
+}
+
+func (s *appState) handleFileDrop(uris []string) {
+	s.dragActive.Set(false)
+	path, err := apksim.ResolveDroppedAPK(uris)
+	if err != nil {
+		s.showNotice(ui.ToastWarning, "无法识别拖拽文件", err.Error())
+		return
+	}
+	s.resetLaunchForm()
+	s.apkPath.Set(path)
+	s.openLaunchSheet("compat")
+	s.runCompat()
+}
+
+func (s *appState) autoRefreshInstances(ctx context.Context) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			insts := apksim.ListInstances(s.env)
+			managed := s.procs.ManagedPIDs()
+			for i := range insts {
+				insts[i].Managed = managed[insts[i].PID]
+			}
+			s.cx.Post(func() {
+				prev := s.instances.GetUntracked()
+				if instancesSignature(prev) == instancesSignature(insts) {
+					return
+				}
+				s.instances.Set(insts)
+				s.refreshAppsFrom(insts, s.slots.GetUntracked())
+				if sel := s.selectedPID.GetUntracked(); sel != 0 {
+					found := false
+					for _, it := range insts {
+						if it.PID == sel {
+							found = true
+							break
+						}
+					}
+					if !found {
+						s.selectedPID.Set(0)
+					}
+				}
+				if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 {
+					s.selectedPID.Set(insts[0].PID)
+				}
+				s.ensureLogcatForSelected()
+			})
+		}
+	}
+}
+
+func instancesSignature(list []apksim.Instance) string {
+	var b strings.Builder
+	for _, it := range list {
+		fmt.Fprintf(&b, "%d:%s:%t:%d:%d:%s|", it.PID, it.Status, it.FirstFrame, it.AdbPort, it.ControlPort, it.Uptime)
+	}
+	return b.String()
+}
+
+func (s *appState) refresh() {
+	go func() {
+		insts := apksim.ListInstances(s.env)
+		slots := apksim.ListSlots(s.env)
+		dbs := apksim.ListDatabases(s.env)
+		managed := s.procs.ManagedPIDs()
+		for i := range insts {
+			insts[i].Managed = managed[insts[i].PID]
+		}
+		s.cx.Post(func() {
+			s.instances.Set(insts)
+			s.slots.Set(slots)
+			s.databases.Set(dbs)
+			if selDB := s.selectedDB.GetUntracked(); selDB != "" {
+				found := false
+				for _, d := range dbs {
+					if d.Path == selDB {
+						found = true
+						break
+					}
+				}
+				if !found {
+					s.selectedDB.Set("")
+					s.dbTables.Set(nil)
+					s.selectedTable.Set("")
+					s.dbResult.Set(nil)
+				}
+			}
+			if s.selectedDB.GetUntracked() == "" && len(dbs) > 0 {
+				s.selectDatabase(dbs[0].Path)
+			}
+			s.refreshAppsFrom(insts, slots)
+			if sel := s.selectedPID.GetUntracked(); sel != 0 {
+				found := false
+				for _, it := range insts {
+					if it.PID == sel {
+						found = true
+						break
+					}
+				}
+				if !found {
+					s.selectedPID.Set(0)
+				}
+			}
+			if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 {
+				s.selectedPID.Set(insts[0].PID)
+			}
+			s.ensureLogcatForSelected()
+		})
+	}()
+}
+
+func (s *appState) refreshApps() {
+	s.refreshAppsFrom(s.instances.GetUntracked(), s.slots.GetUntracked())
+}
+
+func (s *appState) refreshAppsFrom(insts []apksim.Instance, slots []apksim.SlotInfo) {
+	presets := append([]apksim.LaunchPreset{}, s.presets.GetUntracked()...)
+	s.appsLoading.Set(true)
+	go func() {
+		list := apksim.CollectApps(s.env, presets, insts, slots)
+		s.cx.Post(func() {
+			s.apps.Set(list)
+			s.appsLoading.Set(false)
+			if key := s.selectedAppKey.GetUntracked(); key != "" {
+				found := false
+				for _, it := range list {
+					if it.APKPath == key {
+						found = true
+						break
+					}
+				}
+				if !found {
+					s.selectedAppKey.Set("")
+				}
+			}
+			if s.selectedAppKey.GetUntracked() == "" && len(list) > 0 {
+				s.selectedAppKey.Set(list[0].APKPath)
+			}
+		})
+	}()
+}
+
+func (s *appState) filteredApps() []apksim.AppEntry {
+	q := strings.ToLower(strings.TrimSpace(s.appSearch.Get()))
+	all := s.apps.Get()
+	if q == "" {
+		return all
+	}
+	var out []apksim.AppEntry
+	for _, it := range all {
+		hay := strings.ToLower(it.Label + " " + it.Package + " " + it.APKPath + " " + it.PresetName)
+		if strings.Contains(hay, q) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (s *appState) findPresetByID(id string) (apksim.LaunchPreset, bool) {
+	for _, p := range s.presets.GetUntracked() {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return apksim.LaunchPreset{}, false
+}
+
+func (s *appState) configureAppEntry(app apksim.AppEntry) {
+	if app.PresetID != "" {
+		if p, ok := s.findPresetByID(app.PresetID); ok {
+			s.applyPresetSilent(p)
+			s.presetName.Set(p.Name)
+			s.openLaunchSheet("general")
+			return
+		}
+	}
+	s.resetLaunchForm()
+	s.apkPath.Set(app.APKPath)
+	if app.LaunchActivity != "" {
+		s.activity.Set(app.LaunchActivity)
+	}
+	s.openLaunchSheet("general")
+}
+
+func (s *appState) selectedApp() *apksim.AppEntry {
+	key := s.selectedAppKey.Get()
+	if key == "" {
+		return nil
+	}
+	for _, it := range s.apps.Get() {
+		if it.APKPath == key {
+			c := it
+			return &c
+		}
+	}
+	return nil
+}
+
+func (s *appState) instancesForApp(app apksim.AppEntry) []apksim.Instance {
+	appClean := filepath.Clean(strings.TrimSpace(app.APKPath))
+	var out []apksim.Instance
+	for _, inst := range s.instances.Get() {
+		if app.Package != "" && inst.Package != "" && inst.Package == app.Package {
+			out = append(out, inst)
+			continue
+		}
+		if appClean != "." && appClean != "" && filepath.Clean(strings.TrimSpace(inst.APK)) == appClean {
+			out = append(out, inst)
+		}
+	}
+	return out
+}
+
+func (s *appState) slotsForApp(app apksim.AppEntry) []apksim.SlotInfo {
+	if app.Package == "" {
+		return nil
+	}
+	var out []apksim.SlotInfo
+	for _, sl := range s.slots.Get() {
+		if sl.Package == app.Package {
+			out = append(out, sl)
+		}
+	}
+	return out
+}
+
+func (s *appState) buildAppLaunchOptions(app apksim.AppEntry) apksim.LaunchOptions {
+	if app.PresetID != "" {
+		if p, ok := s.findPresetByID(app.PresetID); ok {
+			return p.Options
+		}
+	}
+	opts := apksim.DefaultLaunchOptions()
+	opts.APK = app.APKPath
+	opts.Activity = app.LaunchActivity
+	return opts
+}
+
+func (s *appState) launchNewAppInstance(app apksim.AppEntry, slotPrefix string, fresh bool) {
+	opts := s.buildAppLaunchOptions(app)
+	if trimmed := strings.TrimSpace(slotPrefix); trimmed != "" {
+		opts.DataSlots = trimmed
+	}
+	opts.Fresh = fresh
+	s.apkPath.Set(opts.APK)
+	s.activity.Set(opts.Activity)
+	s.dataSlots.Set(opts.DataSlots)
+	s.fresh.Set(opts.Fresh)
+	s.launchWithConfirm(opts)
+}
+
+func (s *appState) launchAppInSlot(app apksim.AppEntry, slot apksim.SlotInfo) {
+	opts := s.buildAppLaunchOptions(app)
+	opts.DataSlots = slot.Name
+	opts.Fresh = false
+	s.apkPath.Set(opts.APK)
+	s.activity.Set(opts.Activity)
+	s.dataSlots.Set(opts.DataSlots)
+	s.fresh.Set(false)
+	s.launchWithConfirm(opts)
+}
+
+func (s *appState) requestStopAllForApp(app apksim.AppEntry, insts []apksim.Instance) {
+	if len(insts) == 0 {
+		return
+	}
+	s.confirm.Set(&confirmAction{
+		Title:       fmt.Sprintf("确认停止 %s 的全部 %d 个实例", app.Label, len(insts)),
+		Description: "将逐个通过 adb emu kill 或控制口 quit 安全退出（不会调用裸 pkill java），未落盘状态可能丢失。",
+		ActionLabel: "停止全部",
+		Danger:      true,
+		Run: func() {
+			go func() {
+				stopped := 0
+				var firstErr error
+				for _, inst := range insts {
+					if _, err := apksim.StopInstance(s.env, inst); err != nil {
+						if firstErr == nil {
+							firstErr = err
+						}
+					} else {
+						stopped++
+					}
+				}
+				s.cx.Post(func() {
+					if firstErr != nil {
+						s.showNotice(ui.ToastWarning, fmt.Sprintf("已停止 %d/%d 个实例", stopped, len(insts)), firstErr.Error())
+					} else {
+						s.showNotice(ui.ToastSuccess, "已发送全部停止指令", fmt.Sprintf("%s（共 %d 个实例）", app.Label, stopped))
+					}
+					time.AfterFunc(800*time.Millisecond, s.refresh)
+				})
+			}()
+		},
+	})
+}
+
+func (s *appState) launchAppEntry(app apksim.AppEntry) {
+	if app.PresetID != "" {
+		if p, ok := s.findPresetByID(app.PresetID); ok {
+			s.launchPreset(p)
+			return
+		}
+	}
+	opts := apksim.DefaultLaunchOptions()
+	opts.APK = app.APKPath
+	opts.Activity = app.LaunchActivity
+	s.apkPath.Set(opts.APK)
+	s.activity.Set(opts.Activity)
+	s.launchWithConfirm(opts)
+}
+
+func (s *appState) selectedInstance() *apksim.Instance {
+	pid := s.selectedPID.Get()
+	for _, it := range s.instances.Get() {
+		if it.PID == pid {
+			c := it
+			return &c
+		}
+	}
+	return nil
+}
+
+func (s *appState) filteredInstances() []apksim.Instance {
+	q := strings.ToLower(strings.TrimSpace(s.search.Get()))
+	all := s.instances.Get()
+	if q == "" {
+		return all
+	}
+	var out []apksim.Instance
+	for _, it := range all {
+		hay := strings.ToLower(fmt.Sprintf("%d %s %s %s %s %s", it.PID, it.APKName, it.Package, it.Slot, it.Owner, it.AdbSerial))
+		if strings.Contains(hay, q) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (s *appState) currentLaunchOptions() apksim.LaunchOptions {
+	return apksim.LaunchOptions{
+		APK:            s.apkPath.GetUntracked(),
+		Activity:       s.activity.GetUntracked(),
+		Device:         s.device.GetUntracked(),
+		Fold:           s.fold.GetUntracked(),
+		FontScale:      s.fontScale.GetUntracked(),
+		WindowMode:     s.windowMode.GetUntracked(),
+		FloatOnTop:     s.floatOnTop.GetUntracked(),
+		Appearance:     s.launchAppear.GetUntracked(),
+		Locale:         s.locale.GetUntracked(),
+		Timezone:       s.timezone.GetUntracked(),
+		AdbMode:        s.adbMode.GetUntracked(),
+		ControlMode:    s.controlMode.GetUntracked(),
+		DataSlots:      s.dataSlots.GetUntracked(),
+		Fresh:          s.fresh.GetUntracked(),
+		Serial:         s.serial.GetUntracked(),
+		EnableLogcat:   s.enableLogcat.GetUntracked(),
+		NetworkProfile: s.networkProfile.GetUntracked(),
+		NoNetwork:      s.noNetwork.GetUntracked(),
+		NoSandbox:      s.noSandbox.GetUntracked(),
+		NoRelaunch:     s.noRelaunch.GetUntracked(),
+		DebugPort:      s.debugPort.GetUntracked(),
+		UIInspect:      s.uiInspect.GetUntracked(),
+		RecChannels:    s.recChannels.GetUntracked(),
+		AnrTimeout:     s.anrTimeout.GetUntracked(),
+		TimeoutSec:     s.timeoutSec.GetUntracked(),
+		MoveSharedData: s.moveSharedData.GetUntracked(),
+		SkipLibraries:  append([]string{}, s.skipLibraries.GetUntracked()...),
+		DataFiles:      append([]string{}, s.dataFiles.GetUntracked()...),
+		SdcardFiles:    append([]string{}, s.sdcardFiles.GetUntracked()...),
+		Settings:       append([]string{}, s.settings.GetUntracked()...),
+		Broadcasts:     append([]string{}, s.broadcasts.GetUntracked()...),
+	}
+}
+
+func (s *appState) runCompat() {
+	apk := strings.TrimSpace(s.apkPath.GetUntracked())
+	if apk == "" {
+		s.showNotice(ui.ToastWarning, "缺少 APK 路径", "请先填写 APK / .apks / .xapk / splits 目录路径。")
+		return
+	}
+	s.compatLoading.Set(true)
+	s.compatError.Set("")
+	s.updatePipeline(0, stepRunning, "正在执行 compat --json", "")
+	go func() {
+		report, err := apksim.RunCompat(context.Background(), s.env, apk)
+		s.cx.Post(func() {
+			s.compatLoading.Set(false)
+			if err != nil {
+				s.compatError.Set(err.Error())
+				s.updatePipeline(0, stepFailed, "静态预检出错", err.Error())
+				s.showNotice(ui.ToastError, "compat 预检失败", err.Error())
+				return
+			}
+			s.compatReport.Set(report)
+			s.updatePipeline(0, stepDone, fmt.Sprintf("%s · min API %d / target %d", report.Package, report.MinSDK, report.TargetSDK), "")
+			s.showNotice(ui.ToastSuccess, "compat 预检完成", fmt.Sprintf("检测到 %d 个 finding（likely blocker 仅为静态预测）", len(report.Findings)))
+		})
+	}()
+}
+
+func (s *appState) updatePipeline(idx int, state uint8, detail, errMsg string) {
+	steps := append([]pipelineStep{}, s.pipeline.GetUntracked()...)
+	if idx < 0 || idx >= len(steps) {
+		return
+	}
+	steps[idx].State = state
+	if detail != "" {
+		steps[idx].Detail = detail
+	}
+	steps[idx].Error = errMsg
+	s.pipeline.Set(steps)
+}
+
+func (s *appState) launchWithConfirm(opts apksim.LaunchOptions) {
+	if strings.TrimSpace(opts.APK) == "" {
+		s.showNotice(ui.ToastWarning, "缺少 APK 路径", "请先填写 APK 路径再启动。")
+		return
+	}
+	if opts.Fresh {
+		slotDesc := "default / instance-N"
+		if opts.DataSlots != "" {
+			slotDesc = opts.DataSlots + "-N"
+		}
+		s.confirm.Set(&confirmAction{
+			Title:       "确认带 --fresh 启动",
+			Description: fmt.Sprintf("将清空本次分配的数据槽（%s）内的 app 数据、/sdcard 和 Settings；其它槽不受影响。", slotDesc),
+			ActionLabel: "清空并启动",
+			Danger:      true,
+			Run:         func() { s.startOne(opts) },
+		})
+		return
+	}
+	s.startOne(opts)
+}
+
+func (s *appState) startOne(opts apksim.LaunchOptions) {
+	s.pipeline.Set(defaultPipeline())
+	slotName := "auto (default/instance-N)"
+	if opts.DataSlots != "" {
+		slotName = opts.DataSlots + "-N"
+	}
+	s.updatePipeline(1, stepDone, "目标数据槽: "+slotName, "")
+	s.updatePipeline(2, stepRunning, "正在启动 apksim 子进程", "")
+
+	mp, err := s.procs.Start(s.env, opts, func(line string) {
+		s.appendLogSource(apksim.LogSourceProcess, line)
+	}, func(pid int, waitErr error) {
+		s.cx.Post(func() {
+			if waitErr != nil {
+				s.showNotice(ui.ToastWarning, fmt.Sprintf("实例 %d 已退出", pid), waitErr.Error())
+			}
+			s.refresh()
+		})
+	})
+	if err != nil {
+		s.updatePipeline(2, stepFailed, "启动失败", err.Error())
+		s.showNotice(ui.ToastError, "启动失败", err.Error())
+		return
+	}
+
+	s.updatePipeline(2, stepDone, fmt.Sprintf("PID %d 已启动", mp.PID), "")
+	s.updatePipeline(3, stepRunning, "等待首帧标记文件", "")
+	s.updatePipeline(4, stepRunning, "等待端口写入", "")
+	s.launchSheetOpen.Set(false)
+	s.section.Set(navInstances)
+	s.instanceTab.Set("logs")
+	hint := fmt.Sprintf("PID %d，已自动注入 TMPDIR=/tmp", mp.PID)
+	if opts.WindowMode == "" || opts.WindowMode == "canvas" {
+		hint += " · 请在 macOS 菜单栏 stack 图标点 Show 查看画面，或前往「流媒体服务」开启在线预览"
+	}
+	s.showNotice(ui.ToastSuccess, "已启动实例", hint)
+
+	go s.pollStartup(mp.PID)
+}
+
+func (s *appState) pollStartup(pid int) {
+	deadline := time.Now().Add(45 * time.Second)
+	for time.Now().Before(deadline) {
+		insts := apksim.ListInstances(s.env)
+		var matched *apksim.Instance
+		for i := range insts {
+			if insts[i].PID == pid {
+				matched = &insts[i]
+				break
+			}
+		}
+		if matched != nil {
+			m := *matched
+			s.cx.Post(func() {
+				s.selectedPID.Set(m.PID)
+				if m.FirstFrame {
+					s.updatePipeline(3, stepDone, "首帧已就绪", "")
+				}
+				if m.AdbPort > 0 || m.ControlPort > 0 {
+					s.updatePipeline(4, stepDone, fmt.Sprintf("adb:%d control:%d", m.AdbPort, m.ControlPort), "")
+				}
+				s.refresh()
+			})
+			if m.FirstFrame && (m.AdbPort > 0 || m.ControlPort > 0) {
+				return
+			}
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	s.cx.Post(func() {
+		s.updatePipeline(3, stepFailed, "首帧等待超时", "请检查 logcat 或 --timeout / 兼容性报告")
+		s.refresh()
+	})
+}
+
+func (s *appState) requestStop(inst apksim.Instance) {
+	method := "控制口 quit"
+	if strings.HasPrefix(inst.AdbSerial, "emulator-") {
+		method = fmt.Sprintf("adb -s %s emu kill", inst.AdbSerial)
+	}
+	s.confirm.Set(&confirmAction{
+		Title:       fmt.Sprintf("确认停止实例 PID %d", inst.PID),
+		Description: fmt.Sprintf("将通过 %s 安全退出 %s（不会调用裸 pkill java），该实例未落盘状态可能丢失。", method, inst.APKName),
+		ActionLabel: "停止实例",
+		Danger:      true,
+		Run: func() {
+			go func() {
+				msg, err := apksim.StopInstance(s.env, inst)
+				s.cx.Post(func() {
+					if err != nil {
+						s.showNotice(ui.ToastError, "停止失败", err.Error())
+						return
+					}
+					s.showNotice(ui.ToastSuccess, "已发送停止指令", msg)
+					time.AfterFunc(800*time.Millisecond, s.refresh)
+				})
+			}()
+		},
+	})
+}
+
+func (s *appState) requestDeleteSlot(slot apksim.SlotInfo) {
+	s.confirm.Set(&confirmAction{
+		Title:       fmt.Sprintf("确认删除数据槽 %s/%s", slot.Package, slot.Name),
+		Description: "将永久删除该槽目录及其配套 .device 目录（/sdcard 与 Settings）。此操作不可恢复，其它槽不受影响。",
+		ActionLabel: "删除数据槽",
+		Danger:      true,
+		Run: func() {
+			if err := apksim.DeleteSlot(slot); err != nil {
+				s.showNotice(ui.ToastError, "删除失败", err.Error())
+				return
+			}
+			s.showNotice(ui.ToastSuccess, "已删除数据槽", slot.Path)
+			s.refresh()
+		},
+	})
+}
+
+func (s *appState) sendControlCommand(cmd string) {
+	inst := s.selectedInstance()
+	if inst == nil || inst.ControlPort == 0 {
+		s.showNotice(ui.ToastWarning, "无可用控制口", "请先选中一个启用了 --control 的运行中实例。")
+		return
+	}
+	s.controlCmd.Set(cmd)
+	go func() {
+		reply, err := apksim.SendControl(inst.ControlPort, cmd, 15*time.Second)
+		s.cx.Post(func() {
+			if err != nil {
+				msg := "error: " + err.Error()
+				s.controlOutput.Set(msg)
+				s.appendLogSource(apksim.LogSourceControl, msg)
+				return
+			}
+			s.controlOutput.Set(fmt.Sprintf("> %s\n%s", cmd, reply))
+			s.appendLogSource(apksim.LogSourceControl, fmt.Sprintf("> %s => %s", cmd, strings.ReplaceAll(strings.TrimSpace(reply), "\n", " | ")))
+			if cmd == "quit" {
+				time.AfterFunc(600*time.Millisecond, s.refresh)
+			}
+		})
+	}()
+}
+
+func (s *appState) takeShot() {
+	inst := s.selectedInstance()
+	if inst == nil || inst.ControlPort == 0 {
+		s.showNotice(ui.ToastWarning, "无可用控制口", "请先选中一个启用了 --control 的运行中实例。")
+		return
+	}
+	target := apksim.ControlShotPath(s.env, inst.PID)
+	go func() {
+		reply, err := apksim.ControlShot(inst.ControlPort, target)
+		if err != nil {
+			s.cx.Post(func() {
+				s.controlOutput.Set("error: " + err.Error())
+				s.showNotice(ui.ToastError, "截屏失败", err.Error())
+			})
+			return
+		}
+		info, statErr := os.Stat(target)
+		s.cx.Post(func() {
+			s.controlOutput.Set(fmt.Sprintf("> shot %s\n%s", target, reply))
+			if statErr != nil || info.Size() == 0 {
+				s.shotPath.Set("")
+				s.showNotice(ui.ToastWarning, "截屏文件无效", "未生成非空截图文件。")
+				return
+			}
+			s.shotPath.Set(target)
+		})
+	}()
+}
+
+func (s *appState) appendLogSource(source, line string) {
+	s.logMu.Lock()
+	defer s.logMu.Unlock()
+	entry := apksim.ParseLogLine(source, line, time.Now())
+	s.cx.Post(func() {
+		entries := s.logEntries.GetUntracked()
+		entries = append(entries, entry)
+		if len(entries) > 1500 {
+			entries = entries[len(entries)-1500:]
+		}
+		s.logEntries.Set(entries)
+	})
+}
+
+func (s *appState) selectInstancePID(pid int) {
+	if s.selectedPID.GetUntracked() == pid {
+		return
+	}
+	s.selectedPID.Set(pid)
+	if s.logAutoCollect.GetUntracked() {
+		s.ensureLogcatForSelected()
+	}
+}
+
+func (s *appState) ensureLogcatForSelected() {
+	if !s.logAutoCollect.GetUntracked() {
+		return
+	}
+	inst := s.selectedInstance()
+	if inst == nil || inst.AdbSerial == "" {
+		if s.logRunning.GetUntracked() {
+			s.stopLogcat()
+		}
+		return
+	}
+	if s.logRunning.GetUntracked() && s.logActivePID == inst.PID {
+		return
+	}
+	s.stopLogcat()
+	s.startLogcatFor(*inst)
+}
+
+func (s *appState) startLogcatFor(inst apksim.Instance) {
+	if inst.AdbSerial == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s.logCancel = cancel
+	s.logActivePID = inst.PID
+	s.logRunning.Set(true)
+	s.logEntries.Set([]apksim.LogEntry{})
+	go func() {
+		err := apksim.StreamLogcat(ctx, s.env, inst.AdbSerial, func(line string) {
+			s.appendLogSource(apksim.LogSourceLogcat, line)
+		})
+		s.cx.Post(func() {
+			if s.logActivePID == inst.PID {
+				s.logRunning.Set(false)
+			}
+			if err != nil && ctx.Err() == nil {
+				s.showNotice(ui.ToastWarning, "logcat 已断开", err.Error())
+			}
+		})
+	}()
+}
+
+func (s *appState) toggleLogcat() {
+	if s.logRunning.GetUntracked() {
+		s.logAutoCollect.Set(false)
+		s.stopLogcat()
+		return
+	}
+	inst := s.selectedInstance()
+	if inst == nil || inst.AdbSerial == "" {
+		s.showNotice(ui.ToastWarning, "无可用 adb serial", "请先选中启用了 --adb 的实例。")
+		return
+	}
+	s.logAutoCollect.Set(true)
+	s.startLogcatFor(*inst)
+}
+
+func (s *appState) stopLogcat() {
+	if s.logCancel != nil {
+		s.logCancel()
+		s.logCancel = nil
+	}
+	s.logActivePID = 0
+	s.logRunning.Set(false)
+}
+
+func (s *appState) startServe() {
+	port, err := strconv.Atoi(strings.TrimSpace(s.servePort.GetUntracked()))
+	if err != nil || port <= 0 || port > 65535 {
+		s.showNotice(ui.ToastWarning, "端口无效", "请输入 1-65535 之间的监听端口。")
+		return
+	}
+	_ = s.persistServeConfig(false)
+	opts := apksim.DefaultServeOptions()
+	opts.Port = port
+	opts.Codec = s.serveCodec.GetUntracked()
+	opts.AllowLogcat = s.serveAllowLogcat.GetUntracked()
+	if br, err := strconv.Atoi(strings.TrimSpace(s.serveBitrate.GetUntracked())); err == nil && br > 0 {
+		opts.Bitrate = br
+	}
+	if q, err := strconv.Atoi(strings.TrimSpace(s.serveQuality.GetUntracked())); err == nil && q > 0 {
+		opts.Quality = q
+	}
+	seen := map[string]bool{}
+	addApp := func(p string) {
+		p = strings.TrimSpace(p)
+		if p != "" && !seen[p] {
+			seen[p] = true
+			opts.Apps = append(opts.Apps, p)
+		}
+	}
+	for _, a := range s.apps.GetUntracked() {
+		addApp(a.APKPath)
+	}
+	addApp(s.apkPath.GetUntracked())
+
+	s.serveLogs.Set([]string{})
+	u, err := s.serve.Start(s.env, opts, func(line string) {
+		s.cx.Post(func() {
+			logs := s.serveLogs.GetUntracked()
+			logs = append(logs, line)
+			if len(logs) > 200 {
+				logs = logs[len(logs)-200:]
+			}
+			s.serveLogs.Set(logs)
+		})
+	}, func(exitErr error) {
+		s.cx.Post(func() {
+			s.serveRunning.Set(false)
+			s.serveURL.Set("")
+			if exitErr != nil {
+				s.showNotice(ui.ToastWarning, "apksim serve 已退出", exitErr.Error())
+			}
+		})
+	})
+	if err != nil {
+		s.showNotice(ui.ToastError, "启动 apksim serve 失败", err.Error())
+		return
+	}
+	s.serveRunning.Set(true)
+	s.serveURL.Set(u)
+	s.showNotice(ui.ToastSuccess, "apksim serve 已启动", u)
+}
+
+func (s *appState) stopServe() {
+	s.serve.Stop()
+	s.serveRunning.Set(false)
+	s.serveURL.Set("")
+	s.showNotice(ui.ToastInfo, "已停止 apksim serve", "")
+}
+
+func (s *appState) saveServeConfig() {
+	portText := strings.TrimSpace(s.servePort.GetUntracked())
+	port, err := strconv.Atoi(portText)
+	if err != nil || port <= 0 || port > 65535 {
+		s.showNotice(ui.ToastWarning, "端口无效", "请输入 1-65535 之间的监听端口。")
+		return
+	}
+	if brText := strings.TrimSpace(s.serveBitrate.GetUntracked()); brText != "" {
+		if br, err := strconv.Atoi(brText); err != nil || br <= 0 {
+			s.showNotice(ui.ToastWarning, "码率无效", "请输入大于 0 的整数 KBPS，或留空使用默认值。")
+			return
+		}
+	}
+	if qText := strings.TrimSpace(s.serveQuality.GetUntracked()); qText != "" {
+		if q, err := strconv.Atoi(qText); err != nil || q <= 0 {
+			s.showNotice(ui.ToastWarning, "画质无效", "请输入大于 0 的整数，或留空使用默认值。")
+			return
+		}
+	}
+	if err := s.persistServeConfig(true); err != nil {
+		s.showNotice(ui.ToastError, "保存配置失败", err.Error())
+	}
+}
+
+func (s *appState) persistServeConfig(notify bool) error {
+	cfg := savedServeConfig{
+		Port:        strings.TrimSpace(s.servePort.GetUntracked()),
+		Codec:       strings.TrimSpace(s.serveCodec.GetUntracked()),
+		Bitrate:     strings.TrimSpace(s.serveBitrate.GetUntracked()),
+		Quality:     strings.TrimSpace(s.serveQuality.GetUntracked()),
+		AllowLogcat: s.serveAllowLogcat.GetUntracked(),
+	}
+	if cfg.Codec == "" {
+		cfg.Codec = "auto"
+	}
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	if err := s.cx.Storage().SetItem(serveConfigStorageKey, string(raw)); err != nil {
+		return err
+	}
+	if notify {
+		s.showNotice(ui.ToastSuccess, "已保存流媒体配置", fmt.Sprintf("端口 %s · %s", cfg.Port, cfg.Codec))
+	}
+	return nil
+}
+
+func (s *appState) openServeURL() {
+	u := strings.TrimSpace(s.serveURL.GetUntracked())
+	if u == "" {
+		return
+	}
+	if err := apksim.OpenBrowserURL(u); err != nil {
+		s.showNotice(ui.ToastError, "打开画面失败", err.Error())
+	}
+}
+
+func (s *appState) selectDatabase(dbPath string) {
+	s.selectedDB.Set(dbPath)
+	s.dbTables.Set(nil)
+	s.selectedTable.Set("")
+	s.dbResult.Set(nil)
+	s.dbError.Set("")
+	if strings.TrimSpace(dbPath) == "" {
+		return
+	}
+	go func() {
+		tables, err := apksim.ListTables(dbPath)
+		s.cx.Post(func() {
+			if s.selectedDB.GetUntracked() != dbPath {
+				return
+			}
+			if err != nil {
+				s.dbError.Set(err.Error())
+				return
+			}
+			s.dbTables.Set(tables)
+			if len(tables) > 0 {
+				s.selectDBTable(tables[0])
+			}
+		})
+	}()
+}
+
+func (s *appState) openDatabaseForPackage(pkg, slot string) {
+	var matched *apksim.DatabaseInfo
+	if pkg != "" {
+		dbs := s.databases.GetUntracked()
+		for i := range dbs {
+			d := &dbs[i]
+			if d.Package != pkg {
+				continue
+			}
+			if slot == "" || d.Slot == slot {
+				matched = d
+				break
+			}
+		}
+	}
+	if matched != nil {
+		s.selectDatabase(matched.Path)
+	} else {
+		s.selectDatabase("")
+		target := pkg
+		if target == "" {
+			target = "当前应用"
+		} else if slot != "" {
+			target += " / " + slot
+		}
+		s.showNotice(ui.ToastInfo, "未找到对应数据库", target)
+	}
+	s.slotsTab.Set("db")
+	s.section.Set(navSlots)
+}
+
+func (s *appState) selectDBTable(table string) {
+	dbPath := s.selectedDB.GetUntracked()
+	if dbPath == "" || strings.TrimSpace(table) == "" {
+		return
+	}
+	s.selectedTable.Set(table)
+	s.dbSQL.Set(fmt.Sprintf(`SELECT * FROM "%s" LIMIT 50;`, strings.ReplaceAll(table, `"`, `""`)))
+	s.dbError.Set("")
+	go func() {
+		res, err := apksim.QueryTableRows(dbPath, table, 50)
+		s.cx.Post(func() {
+			if s.selectedDB.GetUntracked() != dbPath || s.selectedTable.GetUntracked() != table {
+				return
+			}
+			if err != nil {
+				s.dbError.Set(err.Error())
+				s.dbResult.Set(nil)
+				return
+			}
+			s.dbResult.Set(res)
+		})
+	}()
+}
+
+func (s *appState) runDBSQL() {
+	dbPath := s.selectedDB.GetUntracked()
+	query := strings.TrimSpace(s.dbSQL.GetUntracked())
+	if dbPath == "" {
+		s.showNotice(ui.ToastWarning, "未选择数据库", "请先选择一个 SQLite 数据库文件。")
+		return
+	}
+	if query == "" {
+		s.showNotice(ui.ToastWarning, "SQL 为空", "请输入只读 SELECT 查询。")
+		return
+	}
+	s.dbError.Set("")
+	go func() {
+		res, err := apksim.RunReadOnlySQL(dbPath, query)
+		s.cx.Post(func() {
+			if err != nil {
+				s.dbError.Set(err.Error())
+				s.dbResult.Set(nil)
+				return
+			}
+			s.dbResult.Set(res)
+		})
+	}()
+}
+
+func (s *appState) runAdbAction(title string, fn func(serial string) (string, error)) {
+	inst := s.selectedInstance()
+	if inst == nil || inst.AdbSerial == "" {
+		s.showNotice(ui.ToastWarning, "无可用 adb serial", "请先选中启用了 --adb 的运行中实例。")
+		return
+	}
+	serial := inst.AdbSerial
+	go func() {
+		out, err := fn(serial)
+		s.cx.Post(func() {
+			if err != nil {
+				s.adbOutput.Set("错误: " + err.Error())
+				s.showNotice(ui.ToastError, title+" 失败", err.Error())
+				return
+			}
+			if out == "" {
+				out = "ok"
+			}
+			s.adbOutput.Set(fmt.Sprintf("[%s] %s\n%s", time.Now().Format("15:04:05"), title, out))
+			s.showNotice(ui.ToastSuccess, title, out)
+		})
+	}()
+}
+
+func (s *appState) runAdbKey(label string, keyCode int) {
+	s.runAdbAction("按键 "+label, func(serial string) (string, error) {
+		return apksim.AdbKeyEvent(s.env, serial, keyCode)
+	})
+}
+
+func (s *appState) runAdbInputText() {
+	text := s.adbText.GetUntracked()
+	s.runAdbAction("输入文本", func(serial string) (string, error) {
+		return apksim.AdbInputText(s.env, serial, text)
+	})
+}
+
+func (s *appState) runAdbOpenURL() {
+	rawURL := s.adbURL.GetUntracked()
+	s.runAdbAction("打开链接", func(serial string) (string, error) {
+		return apksim.AdbOpenURL(s.env, serial, rawURL)
+	})
+}
+
+func (s *appState) runAdbForceStop() {
+	inst := s.selectedInstance()
+	if inst == nil {
+		s.showNotice(ui.ToastWarning, "未选中实例", "请先选择一个运行中实例。")
+		return
+	}
+	pkg := inst.Package
+	s.runAdbAction("强停应用", func(serial string) (string, error) {
+		return apksim.AdbForceStop(s.env, serial, pkg)
+	})
+}
+
+func (s *appState) requestAdbClearData() {
+	inst := s.selectedInstance()
+	if inst == nil || inst.Package == "" {
+		s.showNotice(ui.ToastWarning, "无法清空数据", "请先选中包含包名的运行中实例。")
+		return
+	}
+	pkg := inst.Package
+	serial := inst.AdbSerial
+	s.confirm.Set(&confirmAction{
+		Title:       "确认清空应用数据",
+		Description: fmt.Sprintf("将对 %s（%s）执行 pm clear，该实例内的应用缓存与登录态将被清空且不可恢复。", pkg, serial),
+		ActionLabel: "清空数据",
+		Danger:      true,
+		Run: func() {
+			s.runAdbAction("清空应用数据", func(ser string) (string, error) {
+				return apksim.AdbClearData(s.env, ser, pkg)
+			})
+		},
+	})
+}
+
+func (s *appState) runAdbPushFile() {
+	local := s.adbLocalFile.GetUntracked()
+	s.runAdbAction("推送到 /sdcard/", func(serial string) (string, error) {
+		return apksim.AdbPushFile(s.env, serial, local, "/sdcard/")
+	})
+}
+
+func (s *appState) runAdbShellPreset(label string, args ...string) {
+	s.runAdbAction("Shell · "+label, func(serial string) (string, error) {
+		return apksim.AdbShellArgs(s.env, serial, args...)
+	})
+}
+
+func (s *appState) runAdbShellCustom() {
+	raw := strings.TrimSpace(s.adbShellCmd.GetUntracked())
+	args := strings.Fields(raw)
+	if len(args) == 0 {
+		s.showNotice(ui.ToastWarning, "命令为空", "请输入 shell 子命令，例如 getprop ro.build.version.release。")
+		return
+	}
+	s.runAdbAction("Shell", func(serial string) (string, error) {
+		return apksim.AdbShellArgs(s.env, serial, args...)
+	})
+}
