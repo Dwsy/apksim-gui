@@ -188,6 +188,62 @@ jobs:
 
           Build: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
           EOF
-          gh release create "$tag" "$zip" release/SHA256SUMS.txt release/BUILD_INFO.txt \
-            --verify-tag --title "apksim-gui $tag" --notes-file "$RUNNER_TEMP/release-notes.md"
+          # Reuse only an exact-tag draft left by an interrupted publish.
+          # Verify every byte digest before making it public; never overwrite
+          # an existing nonempty asset or modify an already published release.
+          release_record() {
+            gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+              --jq ".[] | select(.tag_name == \"$tag\") | [.id, .draft] | @tsv"
+          }
+          record=$(release_record)
+          if [[ -z "$record" ]]; then
+            gh release create "$tag" --verify-tag --draft \
+              --title "apksim-gui $tag" --notes-file "$RUNNER_TEMP/release-notes.md"
+            record=$(release_record)
+          fi
+          [[ "$record" =~ ^[0-9]+$'\t'(true|false)$ ]]
+          IFS=$'\t' read -r release_id draft <<< "$record"
+          asset_record() {
+            gh api --paginate "repos/$GH_REPO/releases/$release_id/assets?per_page=100" \
+              --jq ".[] | select(.name == \"$name\") | [.id, .state, .size, (.digest // \"missing\")] | @tsv"
+          }
+          for file in "$zip" release/SHA256SUMS.txt release/BUILD_INFO.txt; do
+            name=$(basename "$file")
+            expected=$(sha256sum "$file" | awk '{print $1}')
+            bytes=$(stat -c %s "$file")
+            asset=$(asset_record)
+            if [[ -n "$asset" ]]; then
+              IFS=$'\t' read -r asset_id state size digest <<< "$asset"
+              # GitHub can leave an empty starter after an interrupted upload.
+              # Only its own exact-tag *draft* may discard that empty record.
+              if [[ "$draft" == true && "$state" == starter && "$size" == 0 ]]; then
+                gh api --method DELETE "repos/$GH_REPO/releases/assets/$asset_id" --silent
+                asset=
+              fi
+            fi
+            if [[ -z "$asset" ]]; then
+              test "$draft" = true
+              gh release upload "$tag" "$file"
+              asset=$(asset_record)
+            fi
+            IFS=$'\t' read -r asset_id state size digest <<< "$asset"
+            [[ "$asset_id" =~ ^[0-9]+$ ]]
+            test "$state" = uploaded
+            test "$size" = "$bytes"
+            if [[ "$digest" == missing ]]; then
+              downloaded="$RUNNER_TEMP/verify-$name"
+              gh api -H 'Accept: application/octet-stream' \
+                "repos/$GH_REPO/releases/assets/$asset_id" > "$downloaded"
+              cmp "$file" "$downloaded"
+            else
+              test "$digest" = "sha256:$expected"
+            fi
+            echo "Verified remote $name ($bytes bytes, SHA-256 $expected)"
+          done
+          assets=$(gh api --paginate "repos/$GH_REPO/releases/$release_id/assets?per_page=100" --jq '.[].name' | sort)
+          expected_names=$(printf '%s\n' "$(basename "$zip")" SHA256SUMS.txt BUILD_INFO.txt | sort)
+          test "$assets" = "$expected_names"
+          if [[ "$draft" == true ]]; then
+            gh release edit "$tag" --draft=false
+          fi
           gh release view "$tag" --json tagName,url,isDraft,isPrerelease,assets
