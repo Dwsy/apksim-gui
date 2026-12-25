@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# NSGo only invokes these ad-hoc signing arguments for this application's
+# non-notarized bundle. Fail closed if a future build requests different flags.
+set -euo pipefail
+[[ "$(uname -s)" == Linux ]] || { echo "Linux cross-build signer only" >&2; exit 1; }
+[[ $# == 4 && "$1" == --force && "$2" == --sign && "$3" == - ]] || {
+  echo "Unsupported codesign invocation for Linux cross-build" >&2
+  exit 1
+}
+exec rcodesign sign --config-file /dev/null "$4"

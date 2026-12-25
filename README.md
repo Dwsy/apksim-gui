@@ -70,7 +70,7 @@ Build the Apple Silicon macOS application:
 go tool nsgo build -target macos_arm64
 ```
 
-The native IOSurface bridge is bundled with the project. To rebuild that library from source on macOS, run `sh internal/surfaceview/native/build.sh`.
+The native IOSurface bridge is bundled with the project and targets macOS 13.0. Rebuild it from source on macOS with `sh internal/surfaceview/native/build.sh`; this also refreshes the source and binary checksum manifest. [GitHub Releases](https://github.com/Dwsy/apksim-gui/releases) are cross-compiled on a Linux runner with the Go macOS ARM64 target, using the checksum-pinned, Mac-built Objective-C bridge. The CI release uses open-source rcodesign for ad hoc bundle signing; no Apple SDK is redistributed and the release is not notarized.
 
 To run integration tests against a locally installed apksim and its matching official example APK in isolated data slots:
 
