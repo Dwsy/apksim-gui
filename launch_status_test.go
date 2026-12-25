@@ -79,9 +79,19 @@ func TestRealLaunchAttemptIsolation(t *testing.T) {
 	}
 	t.Logf("started isolated pids %d, %d", first.PID, second.PID)
 	app.WaitUntil(45*time.Second, func() bool {
-		return launchAttemptByID(s.launchAttempts.GetUntracked(), firstID).Status == launchReady &&
-			launchAttemptByID(s.launchAttempts.GetUntracked(), secondID).Status == launchReady &&
-			len(s.instances.GetUntracked()) == 2
+		if launchAttemptByID(s.launchAttempts.GetUntracked(), firstID).Status != launchReady ||
+			launchAttemptByID(s.launchAttempts.GetUntracked(), secondID).Status != launchReady {
+			return false
+		}
+		// Launch probes and the instance-list poll are independent. Do not
+		// interact with the ready-state UI until its observed snapshot is ready.
+		seen := 0
+		for _, it := range s.instances.GetUntracked() {
+			if (it.PID == first.PID || it.PID == second.PID) && it.FirstFrame {
+				seen++
+			}
+		}
+		return seen == 2
 	})
 	s.selectInstancePID(first.PID)
 	s.setInstanceTab("overview")
