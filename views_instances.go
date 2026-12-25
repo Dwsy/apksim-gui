@@ -60,7 +60,11 @@ func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 			}
 		}
 
+		masterSig := core.NewMemo(cx, func() string {
+			return instancesStructureSignature(s.instances.Get())
+		})
 		masterPane := core.Dynamic(func(cx *core.Scope) core.Node {
+			_ = masterSig.Get()
 			return renderInstancesMasterCol(cx, s, colors)
 		})
 		detailPane := core.Dynamic(func(cx *core.Scope) core.Node {
@@ -90,7 +94,19 @@ func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 }
 
 func renderInstancesMasterCol(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
-	filtered := s.filteredInstances()
+	q := strings.ToLower(strings.TrimSpace(s.search.Get()))
+	allInsts := s.instances.GetUntracked()
+	var filtered []apksim.Instance
+	if q == "" {
+		filtered = allInsts
+	} else {
+		for _, it := range allInsts {
+			hay := strings.ToLower(fmt.Sprintf("%d %s %s %s %s %s", it.PID, it.APKName, it.Package, it.Slot, it.Owner, it.AdbSerial))
+			if strings.Contains(hay, q) {
+				filtered = append(filtered, it)
+			}
+		}
+	}
 	filteredHist := s.filteredHistory()
 	filterMode := s.instanceFilter.Get()
 
@@ -170,15 +186,19 @@ func renderInstancesMasterCol(cx *core.Scope, s *appState, colors ui.Colors) cor
 			trailingText = fmt.Sprintf("PID %d", inst.PID)
 		}
 		subtitle := fmt.Sprintf("PID %d · %s", inst.PID, slotOrDefault(inst.Slot))
-		subTrailing := inst.Uptime
-		var subTrailingNode core.Node
-		if subTrailing != "" {
-			subTrailingNode = core.Text{
-				Content:   subTrailing,
-				MaxLines:  1,
-				Style:     ui.TypeCaption.Merge(core.Style{FlexShrink: core.Shrink(0)}),
-				StyleFunc: ui.Colored(colors.Muted),
-			}
+		pidForUptime := inst.PID
+		subTrailingNode := core.Text{
+			ContentFunc: func() string {
+				for _, cur := range s.instances.Get() {
+					if cur.PID == pidForUptime {
+						return cur.Uptime
+					}
+				}
+				return ""
+			},
+			MaxLines:  1,
+			Style:     ui.TypeCaption.Merge(core.Style{FlexShrink: core.Shrink(0)}),
+			StyleFunc: ui.Colored(colors.Muted),
 		}
 		_ = s.apps.Get()
 		appEntry := apksim.AppEntry{Label: title}
@@ -392,7 +412,7 @@ func renderInstancesMasterCol(cx *core.Scope, s *appState, colors ui.Colors) cor
 			MinHeight: core.Pt(0),
 		},
 		StyleFunc: func() core.Style {
-			return core.Style{Background: colors.Surface()}
+			return core.Style{Background: colors.Raised()}
 		},
 		Children: []core.Node{
 			leftHeader,
@@ -555,7 +575,13 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 				},
 			}
 		case "overview":
-			return renderInstanceOverview(cx, s, it)
+			return core.Dynamic(func(cx *core.Scope) core.Node {
+				cur := s.selectedInstance()
+				if cur == nil {
+					return renderInstanceOverview(cx, s, it)
+				}
+				return renderInstanceOverview(cx, s, *cur)
+			})
 		default:
 			return renderStructuredLogs(cx, s, colors)
 		}
@@ -685,8 +711,12 @@ func renderInstanceOverview(cx *core.Scope, s *appState, it apksim.Instance) cor
 		statCard(s.t("设备规格"), val(it.Device), s.t("槽: ")+val(it.Slot), colors.Text),
 		statCard(s.t("调试通道"), val(it.AdbSerial), portsSummary, colors.Accent),
 	}
-	if s.perfMonitor.Get() && it.HasMetrics {
-		kpiChildren = append(kpiChildren, statCard(s.t("资源占用"), fmt.Sprintf("%.1f%%", it.CPUPercent), fmt.Sprintf("%.0f MiB RSS", it.MemoryMiB), colors.Text))
+	if s.perfMonitor.Get() {
+		if it.HasMetrics {
+			kpiChildren = append(kpiChildren, statCard(s.t("资源占用"), fmt.Sprintf("%.1f%%", it.CPUPercent), fmt.Sprintf("%.0f MiB RSS", it.MemoryMiB), colors.Text))
+		} else {
+			kpiChildren = append(kpiChildren, statCard(s.t("资源占用"), "—", s.t("采集中…"), colors.Muted))
+		}
 	}
 	kpiRow := core.View{
 		Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceS},
