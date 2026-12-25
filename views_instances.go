@@ -378,6 +378,13 @@ func renderInstancesMasterCol(cx *core.Scope, s *appState, colors ui.Colors) cor
 					OnOpenChange: s.trackMenuOpen,
 					Children: []core.Node{
 						ui.MenuItem{Text: s.t("按此参数重新启动"), Icon: lucide.Play, OnSelect: func() { s.relaunchHistoryItem(h) }},
+						ui.Submenu{
+							Text:     s.t("选择数据槽启动"),
+							Key:      "slot-launch-" + hKey,
+							Icon:     lucide.Database,
+							Children: historySlotMenuItems(s, h),
+						},
+						ui.MenuItem{Text: s.t("调整参数并启动…"), Icon: lucide.SlidersHorizontal, OnSelect: func() { s.editHistoryLaunchParams(h) }},
 						ui.MenuItem{Text: s.t("编辑备注"), Icon: lucide.Pencil, OnSelect: func() { s.openNoteEditor(hNoteKey, hNoteLabel) }},
 						ui.MenuItem{Text: s.t("检查数据库"), Icon: lucide.Database, OnSelect: func() { s.openDatabaseForTarget(h.Package, h.Slot, h.APK, h.APKName) }},
 						ui.MenuSeparator{},
@@ -886,6 +893,11 @@ func renderHistoryInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors, 
 							ui.Badge{Text: s.t("已停止"), Variant: ui.BadgeNeutral},
 							core.View{Style: core.Style{FlexGrow: 1}},
 							ui.Button{Text: s.t("按此参数重新启动"), Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: func() { s.relaunchHistoryItem(h) }},
+							ui.Menu{
+								Trigger:      ui.Button{Text: s.t("选槽启动"), Icon: lucide.Database, Size: ui.SizeSmall, Variant: ui.ButtonSecondary},
+								OnOpenChange: s.trackMenuOpen,
+								Children:     historySlotMenuItems(s, h),
+							},
 							ui.Button{Text: s.t("编辑备注"), Icon: lucide.Pencil, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() {
 								s.openNoteEditor(hNoteKey, fmt.Sprintf(s.t("%s · 槽 %s"), h.APKName, slotOrDefault(h.Slot)))
 							}},
@@ -918,6 +930,35 @@ func slotOrDefault(slot string) string {
 		return "default"
 	}
 	return slot
+}
+
+func historySlotMenuItems(s *appState, h historyInstance) []core.Node {
+	pkg := s.resolveInstancePackage(h.Package, h.APK, h.APKName)
+	prefixes := apksim.SlotPrefixesForPackage(s.slots.GetUntracked(), pkg)
+	items := []core.Node{
+		ui.MenuItem{
+			Text:     s.t("默认槽池 (default / instance-N)"),
+			Icon:     lucide.Folder,
+			OnSelect: func() { s.relaunchHistoryItemWithSlot(h, "") },
+		},
+	}
+	for _, pfx := range prefixes {
+		p := pfx
+		items = append(items, ui.MenuItem{
+			Text:     fmt.Sprintf("%s (%s-N)", p, p),
+			Icon:     lucide.Database,
+			OnSelect: func() { s.relaunchHistoryItemWithSlot(h, p) },
+		})
+	}
+	items = append(items,
+		ui.MenuSeparator{},
+		ui.MenuItem{
+			Text:     s.t("调整参数并启动…"),
+			Icon:     lucide.SlidersHorizontal,
+			OnSelect: func() { s.editHistoryLaunchParams(h) },
+		},
+	)
+	return items
 }
 
 func statusColor(colors ui.Colors, ok bool) func() core.Color {

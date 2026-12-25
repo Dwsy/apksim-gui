@@ -22,6 +22,15 @@ func renderSettingsView(cx *core.Scope, s *appState) core.Node {
 		}
 		return s.tr("settings.env.aot_missing")
 	}
+	droidsimStatus := func() string {
+		if s.env.AndroidCLIPath == "" {
+			return s.tr("settings.env.droidsim_no_cli")
+		}
+		if !s.env.HasDroidsimPack {
+			return s.tr("settings.env.droidsim_no_pack")
+		}
+		return s.tr("settings.env.droidsim_ready")
+	}
 
 	return core.Scroll{
 		Style: ui.FillRest,
@@ -121,6 +130,8 @@ func renderSettingsView(cx *core.Scope, s *appState) core.Node {
 						workspaceui.InspectorRow(s.tr("settings.env.adb_path"), val(s.env.AdbPath)),
 						workspaceui.InspectorRow(s.tr("settings.env.state_dir"), val(s.env.StateDir)),
 						workspaceui.InspectorRow(s.tr("settings.env.aot_cache"), aotStatus),
+						workspaceui.InspectorRow(s.tr("settings.env.android_cli"), val(s.env.AndroidCLIPath)),
+						workspaceui.InspectorRow(s.tr("settings.env.droidsim_engine"), droidsimStatus),
 					),
 					workspaceui.Banner{
 						Tone: workspaceui.Neutral,

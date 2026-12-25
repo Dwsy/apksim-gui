@@ -559,6 +559,37 @@ func renderLaunchGeneralTab(cx *core.Scope, s *appState, colors ui.Colors) core.
 		Title: s.t("设备与窗口"),
 		Children: []core.Node{
 			ui.FormRow{
+				Icon:  lucide.Cpu,
+				Title: s.t("运行引擎 (--engine)"),
+				Control: core.View{
+					Style: core.Style{MinWidth: core.Pt(260)},
+					Children: []core.Node{
+						ui.Select[string]{
+							Value:    s.engine.Get,
+							OnChange: s.engine.Set,
+							Options: []ui.Option[string]{
+								{Value: apksim.EngineApksim, Label: s.t("apksim（默认，原生快速启动）")},
+								{Value: apksim.EngineDroidsim, Label: s.t("droidsim（Google Android CLI 备用）")},
+							},
+						},
+					},
+				},
+			},
+			core.Show{
+				When: func() bool { return s.engine.Get() == apksim.EngineDroidsim },
+				Then: func(*core.Scope) core.Node {
+					msg := s.t("droidsim 模式仅支持 --headless、--activity、--device（预设名）、--control、--fresh、--debug、--anr-timeout 与 --timeout；不兼容的参数会在启动前被拒绝，不会静默忽略。")
+					if !s.env.HasDroidsimPack {
+						msg = s.t("尚未检测到本机 ~/.apksim，首次使用 droidsim 需先在终端运行 ANDROID_CLI_APKSIM=1 android apksim --version。")
+					}
+					return workspaceui.Banner{
+						Tone: workspaceui.Warning,
+						Icon: lucide.Info,
+						Text: msg,
+					}
+				},
+			},
+			ui.FormRow{
 				Icon:    lucide.Play,
 				Title:   s.t("启动 Activity"),
 				Detail:  s.t("留空自动解析主入口"),

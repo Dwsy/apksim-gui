@@ -16,13 +16,15 @@ import (
 )
 
 type EnvInfo struct {
-	ApksimPath  string
-	ApksimDir   string
-	ScriptsDir  string
-	AdbPath     string
-	StateDir    string
-	Version     string
-	HasAOTCache bool
+	ApksimPath      string
+	ApksimDir       string
+	ScriptsDir      string
+	AdbPath         string
+	AndroidCLIPath  string
+	HasDroidsimPack bool
+	StateDir        string
+	Version         string
+	HasAOTCache     bool
 }
 
 type Instance struct {
@@ -88,12 +90,32 @@ func DiscoverEnv() EnvInfo {
 		}
 	}
 
+	androidCLIPath, _ := exec.LookPath("android")
+	if androidCLIPath == "" {
+		for _, cand := range []string{
+			filepath.Join(home, ".local", "bin", "android"),
+			"/opt/homebrew/bin/android",
+			"/usr/local/bin/android",
+		} {
+			if _, err := os.Stat(cand); err == nil {
+				androidCLIPath = cand
+				break
+			}
+		}
+	}
+	hasDroidsimPack := false
+	if fi, err := os.Stat(filepath.Join(home, ".apksim")); err == nil && fi.IsDir() {
+		hasDroidsimPack = true
+	}
+
 	info := EnvInfo{
-		ApksimPath: apksimPath,
-		ApksimDir:  apksimDir,
-		ScriptsDir: scriptsDir,
-		AdbPath:    adbPath,
-		StateDir:   stateDir,
+		ApksimPath:      apksimPath,
+		ApksimDir:       apksimDir,
+		ScriptsDir:      scriptsDir,
+		AdbPath:         adbPath,
+		AndroidCLIPath:  androidCLIPath,
+		HasDroidsimPack: hasDroidsimPack,
+		StateDir:        stateDir,
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, "app.aot")); err == nil {
 		info.HasAOTCache = true

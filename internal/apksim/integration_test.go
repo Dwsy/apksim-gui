@@ -217,3 +217,62 @@ func assertContainsPair(t *testing.T, items []string, key, val string) {
 	}
 	t.Fatalf("expected pair (%q, %q) in %v", key, val, items)
 }
+
+func TestBuildArgsDroidsim(t *testing.T) {
+	opts := DefaultLaunchOptions()
+	opts.Engine = EngineDroidsim
+	opts.APK = "/tmp/demo.apk"
+	opts.Activity = ".MainActivity"
+	opts.Device = "tablet"
+	opts.WindowMode = "headless"
+	opts.ControlMode = "7400"
+	opts.Fresh = true
+	opts.DebugPort = "5005"
+	opts.AnrTimeout = "10"
+	opts.TimeoutSec = "60"
+
+	args, err := opts.BuildArgs()
+	if err != nil {
+		t.Fatalf("droidsim BuildArgs failed: %v", err)
+	}
+	assertContainsPair(t, args, "--engine", "droidsim")
+	assertContainsPair(t, args, "--activity", ".MainActivity")
+	assertContainsPair(t, args, "--device", "tablet")
+	assertContainsPair(t, args, "--control", "7400")
+	assertContainsPair(t, args, "--debug", "5005")
+	assertContainsPair(t, args, "--anr-timeout", "10")
+	assertContainsPair(t, args, "--timeout", "60")
+	if !contains(args, "--headless") || !contains(args, "--fresh") {
+		t.Fatalf("expected --headless and --fresh in droidsim args: %v", args)
+	}
+	if contains(args, "--adb") {
+		t.Fatalf("did not expect --adb in droidsim args: %v", args)
+	}
+	if args[len(args)-1] != "/tmp/demo.apk" {
+		t.Fatalf("APK path must be last arg: %v", args)
+	}
+
+	bad := DefaultLaunchOptions()
+	bad.Engine = EngineDroidsim
+	bad.APK = "/tmp/demo.apk"
+	bad.NoNetwork = true
+	if _, err := bad.BuildArgs(); err == nil {
+		t.Fatal("expected error when --no-network is set with droidsim engine")
+	}
+
+	badSlot := DefaultLaunchOptions()
+	badSlot.Engine = EngineDroidsim
+	badSlot.APK = "/tmp/demo.apk"
+	badSlot.DataSlots = "dev1"
+	if _, err := badSlot.BuildArgs(); err == nil {
+		t.Fatal("expected error when --data-slots is set with droidsim engine")
+	}
+
+	badDev := DefaultLaunchOptions()
+	badDev.Engine = EngineDroidsim
+	badDev.APK = "/tmp/demo.apk"
+	badDev.Device = "360x640@3"
+	if _, err := badDev.BuildArgs(); err == nil {
+		t.Fatal("expected error when custom WxH device is set with droidsim engine")
+	}
+}

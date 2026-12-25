@@ -232,6 +232,7 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 		primaryAction = func() { s.launchNewAppInstance(app, "", false) }
 	}
 
+	prefixes := apksim.SlotPrefixesForPackage(s.slots.GetUntracked(), app.Package)
 	var primaryControl core.Node
 	if app.RunningCount > 0 {
 		runningInsts := s.instancesForApp(app)
@@ -257,11 +258,23 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 			dropdownItems = append(dropdownItems, ui.MenuSeparator{})
 		}
 		dropdownItems = append(dropdownItems,
+			ui.MenuLabel{Text: s.t("新开实例 · 选择数据槽")},
 			ui.MenuItem{
-				Text:     s.t("新开实例"),
+				Text:     s.t("默认槽池 (default / instance-N)"),
 				Icon:     lucide.CopyPlus,
 				OnSelect: func() { s.launchNewAppInstance(app, "", false) },
 			},
+		)
+		for _, pfx := range prefixes {
+			p := pfx
+			dropdownItems = append(dropdownItems, ui.MenuItem{
+				Text:     fmt.Sprintf("%s (%s-N)", p, p),
+				Icon:     lucide.Database,
+				OnSelect: func() { s.launchNewAppInstance(app, p, false) },
+			})
+		}
+		dropdownItems = append(dropdownItems,
+			ui.MenuSeparator{},
 			ui.MenuItem{
 				Text:     s.t("配置并新开…"),
 				Icon:     lucide.SlidersHorizontal,
@@ -277,6 +290,43 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 				Size:    ui.SizeDefault,
 				Variant: ui.ButtonPrimary,
 				Style:   core.Style{MinWidth: core.Pt(118)},
+			},
+			Children: dropdownItems,
+		}
+	} else if len(prefixes) > 0 {
+		dropdownItems := []core.Node{
+			ui.MenuLabel{Text: s.t("选择数据槽启动")},
+			ui.MenuItem{
+				Text:     s.t("默认槽池 (default / instance-N)"),
+				Icon:     lucide.Play,
+				OnSelect: func() { s.launchNewAppInstance(app, "", false) },
+			},
+		}
+		for _, pfx := range prefixes {
+			p := pfx
+			dropdownItems = append(dropdownItems, ui.MenuItem{
+				Text:     fmt.Sprintf("%s (%s-N)", p, p),
+				Icon:     lucide.Database,
+				OnSelect: func() { s.launchNewAppInstance(app, p, false) },
+			})
+		}
+		dropdownItems = append(dropdownItems,
+			ui.MenuSeparator{},
+			ui.MenuItem{
+				Text:     s.t("配置并新开…"),
+				Icon:     lucide.SlidersHorizontal,
+				OnSelect: func() { s.configureAppEntry(app) },
+			},
+		)
+		primaryControl = ui.Menu{
+			Label:        fmt.Sprintf(s.t("选择数据槽启动 %s"), app.Label),
+			OnOpenChange: s.trackMenuOpen,
+			Trigger: ui.Button{
+				Text:    s.t("启动 ▾"),
+				Icon:    lucide.Play,
+				Size:    ui.SizeDefault,
+				Variant: ui.ButtonPrimary,
+				Style:   core.Style{MinWidth: core.Pt(96)},
 			},
 			Children: dropdownItems,
 		}

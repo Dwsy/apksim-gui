@@ -11,7 +11,20 @@ import (
 	"syscall"
 )
 
+const (
+	EngineApksim   = "apksim"
+	EngineDroidsim = "droidsim"
+)
+
+func NormalizeEngine(v string) string {
+	if strings.EqualFold(strings.TrimSpace(v), EngineDroidsim) {
+		return EngineDroidsim
+	}
+	return EngineApksim
+}
+
 type LaunchOptions struct {
+	Engine       string
 	APK          string
 	Activity     string
 	Device       string
@@ -48,6 +61,7 @@ type LaunchOptions struct {
 
 func DefaultLaunchOptions() LaunchOptions {
 	return LaunchOptions{
+		Engine:      EngineApksim,
 		Device:      "phone",
 		WindowMode:  "canvas",
 		AdbMode:     "emulator",
@@ -60,6 +74,10 @@ func (o LaunchOptions) BuildArgs() ([]string, error) {
 	apk := strings.TrimSpace(o.APK)
 	if apk == "" {
 		return nil, fmt.Errorf("请先选择 APK 文件或 splits 目录")
+	}
+
+	if NormalizeEngine(o.Engine) == EngineDroidsim {
+		return o.buildDroidsimArgs(apk)
 	}
 
 	var args []string
@@ -168,6 +186,99 @@ func (o LaunchOptions) BuildArgs() ([]string, error) {
 		if t := strings.TrimSpace(v); t != "" {
 			args = append(args, "--broadcast", t)
 		}
+	}
+	args = append(args, apk)
+	return args, nil
+}
+
+var droidsimSupportedDevices = map[string]bool{
+	"phone":       true,
+	"phone-small": true,
+	"foldable":    true,
+	"tablet":      true,
+	"tv":          true,
+	"watch":       true,
+	"wear":        true,
+	"auto":        true,
+}
+
+func (o LaunchOptions) buildDroidsimArgs(apk string) ([]string, error) {
+	var unsupported []string
+	checkStr := func(val, flag string) {
+		if strings.TrimSpace(val) != "" {
+			unsupported = append(unsupported, flag)
+		}
+	}
+	checkBool := func(val bool, flag string) {
+		if val {
+			unsupported = append(unsupported, flag)
+		}
+	}
+	checkStr(o.Fold, "--fold")
+	checkStr(o.FontScale, "--font-scale")
+	checkBool(o.FloatOnTop, "--float-on-top")
+	if a := strings.TrimSpace(o.Appearance); a != "" && a != "system" {
+		unsupported = append(unsupported, "--appearance")
+	}
+	checkStr(o.Locale, "--locale")
+	checkStr(o.Timezone, "--timezone")
+	checkStr(o.DataSlots, "--data-slots")
+	checkStr(o.Serial, "--serial")
+	if np := strings.TrimSpace(o.NetworkProfile); np != "" && np != "normal" {
+		unsupported = append(unsupported, "--network-profile")
+	}
+	checkBool(o.NoNetwork, "--no-network")
+	checkBool(o.NoSandbox, "--no-sandbox")
+	checkBool(o.NoRelaunch, "--no-relaunch-on-exit")
+	checkStr(o.UIInspect, "--ui-inspect")
+	checkStr(o.RecChannels, "--rec")
+	checkBool(o.MoveSharedData, "--move-shared-data")
+	if len(o.SkipLibraries) > 0 {
+		unsupported = append(unsupported, "--skip-library")
+	}
+	if len(o.DataFiles) > 0 {
+		unsupported = append(unsupported, "--data-file")
+	}
+	if len(o.SdcardFiles) > 0 {
+		unsupported = append(unsupported, "--sdcard-file")
+	}
+	if len(o.Settings) > 0 {
+		unsupported = append(unsupported, "--setting")
+	}
+	if len(o.Broadcasts) > 0 {
+		unsupported = append(unsupported, "--broadcast")
+	}
+	if len(unsupported) > 0 {
+		return nil, fmt.Errorf("droidsim engine does not support: %s", strings.Join(unsupported, ", "))
+	}
+
+	args := []string{"--engine", EngineDroidsim}
+	if strings.TrimSpace(o.WindowMode) == "headless" {
+		args = append(args, "--headless")
+	}
+	if strings.TrimSpace(o.Activity) != "" {
+		args = append(args, "--activity", strings.TrimSpace(o.Activity))
+	}
+	if dev := strings.TrimSpace(o.Device); dev != "" {
+		if !droidsimSupportedDevices[strings.ToLower(dev)] {
+			return nil, fmt.Errorf("droidsim device %q unsupported (use phone, phone-small, foldable, tablet, tv, watch, wear, or auto)", dev)
+		}
+		args = append(args, "--device", strings.ToLower(dev))
+	}
+	if ctrl := strings.TrimSpace(o.ControlMode); ctrl != "" && ctrl != "off" {
+		args = append(args, "--control", ctrl)
+	}
+	if o.Fresh {
+		args = append(args, "--fresh")
+	}
+	if strings.TrimSpace(o.DebugPort) != "" {
+		args = append(args, "--debug", strings.TrimSpace(o.DebugPort))
+	}
+	if strings.TrimSpace(o.AnrTimeout) != "" {
+		args = append(args, "--anr-timeout", strings.TrimSpace(o.AnrTimeout))
+	}
+	if strings.TrimSpace(o.TimeoutSec) != "" {
+		args = append(args, "--timeout", strings.TrimSpace(o.TimeoutSec))
 	}
 	args = append(args, apk)
 	return args, nil

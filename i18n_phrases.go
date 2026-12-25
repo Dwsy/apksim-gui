@@ -263,6 +263,11 @@ var phraseEn = map[string]string{
 	"停止时间":                           "Stopped At",
 
 	// Launch view
+	"运行引擎 (--engine)":                "Engine (--engine)",
+	"apksim（默认，原生快速启动）":              "apksim (default, fast native launch)",
+	"droidsim（Google Android CLI 备用）": "droidsim (Google Android CLI fallback)",
+	"droidsim 模式仅支持 --headless、--activity、--device（预设名）、--control、--fresh、--debug、--anr-timeout 与 --timeout；不兼容的参数会在启动前被拒绝，不会静默忽略。": "droidsim only supports --headless, --activity, --device (preset names), --control, --fresh, --debug, --anr-timeout, and --timeout. Unsupported flags are rejected before launch.",
+	"尚未检测到本机 ~/.apksim，首次使用 droidsim 需先在终端运行 ANDROID_CLI_APKSIM=1 android apksim --version。": "~/.apksim not found yet. Run ANDROID_CLI_APKSIM=1 android apksim --version in a terminal before first droidsim launch.",
 	"启动配置分组":                         "Launch config section",
 	"未选择目标 APK":                      "No target APK selected",
 	"请从下拉选择应用或拖入 APK 文件":             "Pick an app on the left or drop an APK file",

@@ -64,6 +64,11 @@ var catalogZhCN = map[string]string{
 	"settings.env.adb_path":         "adb 路径",
 	"settings.env.state_dir":        "状态目录",
 	"settings.env.aot_cache":        "AOT 启动缓存",
+	"settings.env.android_cli":      "Android CLI 路径",
+	"settings.env.droidsim_engine":  "droidsim 引擎",
+	"settings.env.droidsim_no_cli":  "未检测到 android CLI",
+	"settings.env.droidsim_no_pack": "未初始化（需运行 ANDROID_CLI_APKSIM=1 android apksim --version 下载）",
+	"settings.env.droidsim_ready":   "已就绪 (~/.apksim)",
 	"settings.security.banner":      "所有外部命令均使用 exec.Command 参数数组调用，禁止拼接 shell 字符串；停止实例仅走 adb emu kill 或控制口 quit，不会调用裸 pkill java。",
 
 	// Core section tabs & common labels
@@ -149,6 +154,11 @@ var catalogEn = map[string]string{
 	"settings.env.adb_path":         "adb path",
 	"settings.env.state_dir":        "State directory",
 	"settings.env.aot_cache":        "AOT startup cache",
+	"settings.env.android_cli":      "Android CLI path",
+	"settings.env.droidsim_engine":  "droidsim engine",
+	"settings.env.droidsim_no_cli":  "android CLI not detected",
+	"settings.env.droidsim_no_pack": "Not initialized (run ANDROID_CLI_APKSIM=1 android apksim --version)",
+	"settings.env.droidsim_ready":   "Ready (~/.apksim)",
 	"settings.security.banner":      "All external commands use exec.Command argument arrays with no shell string interpolation. Stopping an instance uses adb emu kill or control-port quit only (never bare pkill java).",
 
 	// Core section tabs & common labels

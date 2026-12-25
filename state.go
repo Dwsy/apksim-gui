@@ -168,6 +168,7 @@ type appState struct {
 	device         *core.Signal[string]
 	fold           *core.Signal[string]
 	fontScale      *core.Signal[string]
+	engine         *core.Signal[string]
 	windowMode     *core.Signal[string]
 	floatOnTop     *core.Signal[bool]
 	launchAppear   *core.Signal[string]
@@ -417,6 +418,7 @@ func newAppState(cx *core.Scope) *appState {
 		device:         core.NewSignal(cx, defaults.Device),
 		fold:           core.NewSignal(cx, ""),
 		fontScale:      core.NewSignal(cx, ""),
+		engine:         core.NewSignal(cx, defaults.Engine),
 		windowMode:     core.NewSignal(cx, defaults.WindowMode),
 		floatOnTop:     core.NewSignal(cx, false),
 		launchAppear:   core.NewSignal(cx, "system"),
@@ -806,17 +808,58 @@ func (s *appState) clearHistory() {
 	s.persistHistory([]historyInstance{})
 }
 
-func (s *appState) relaunchHistoryItem(h historyInstance) {
+func (s *appState) prepareHistoryLaunchFormWithSlot(h historyInstance, slotPrefix string, overrideSlot bool) bool {
 	s.resetLaunchForm()
-	if h.APK != "" {
-		s.apkPath.Set(h.APK)
+	apk := h.APK
+	if apk == "" {
+		if found := s.findAppEntry(h.Package, h.APK, h.APKName); found != nil {
+			apk = found.APKPath
+		}
+	}
+	if apk != "" {
+		s.apkPath.Set(apk)
 	}
 	if h.Device != "" {
 		s.device.Set(h.Device)
 	}
-	if h.Slot != "" {
-		s.dataSlots.Set(apksim.SlotPrefix(h.Slot))
+	if overrideSlot {
+		trimmed := strings.TrimSpace(slotPrefix)
+		if trimmed == "" || apksim.IsValidSlotPrefix(trimmed) {
+			s.dataSlots.Set(trimmed)
+		}
+	} else if h.Slot != "" {
+		prefix := apksim.SlotPrefix(h.Slot)
+		if apksim.IsValidSlotPrefix(prefix) {
+			s.dataSlots.Set(prefix)
+		}
 	}
+	return apk != ""
+}
+
+func (s *appState) prepareHistoryLaunchForm(h historyInstance) bool {
+	return s.prepareHistoryLaunchFormWithSlot(h, "", false)
+}
+
+func (s *appState) relaunchHistoryItem(h historyInstance) {
+	if !s.prepareHistoryLaunchForm(h) {
+		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("未能自动匹配该历史实例的 APK，请手动选择后再启动。"))
+		s.openLaunchSheet("general")
+		return
+	}
+	s.startOne(s.currentLaunchOptions())
+}
+
+func (s *appState) relaunchHistoryItemWithSlot(h historyInstance, slotPrefix string) {
+	if !s.prepareHistoryLaunchFormWithSlot(h, slotPrefix, true) {
+		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("未能自动匹配该历史实例的 APK，请手动选择后再启动。"))
+		s.openLaunchSheet("general")
+		return
+	}
+	s.startOne(s.currentLaunchOptions())
+}
+
+func (s *appState) editHistoryLaunchParams(h historyInstance) {
+	s.prepareHistoryLaunchForm(h)
 	s.openLaunchSheet("general")
 }
 
@@ -868,6 +911,7 @@ func (s *appState) resetLaunchForm() {
 	s.device.Set(d.Device)
 	s.fold.Set("")
 	s.fontScale.Set("")
+	s.engine.Set(d.Engine)
 	s.windowMode.Set(d.WindowMode)
 	s.floatOnTop.Set(false)
 	s.launchAppear.Set("system")
@@ -915,6 +959,7 @@ func (s *appState) applyPresetSilent(p apksim.LaunchPreset) {
 	s.device.Set(o.Device)
 	s.fold.Set(o.Fold)
 	s.fontScale.Set(o.FontScale)
+	s.engine.Set(apksim.NormalizeEngine(o.Engine))
 	s.windowMode.Set(o.WindowMode)
 	s.floatOnTop.Set(o.FloatOnTop)
 	s.launchAppear.Set(appear)
@@ -1408,6 +1453,7 @@ func (s *appState) currentLaunchOptions() apksim.LaunchOptions {
 		Device:         s.device.GetUntracked(),
 		Fold:           s.fold.GetUntracked(),
 		FontScale:      s.fontScale.GetUntracked(),
+		Engine:         apksim.NormalizeEngine(s.engine.GetUntracked()),
 		WindowMode:     s.windowMode.GetUntracked(),
 		FloatOnTop:     s.floatOnTop.GetUntracked(),
 		Appearance:     s.launchAppear.GetUntracked(),
