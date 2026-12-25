@@ -603,8 +603,12 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 			header,
 			hDivider(colors),
 			core.Dynamic(func(cx *core.Scope) core.Node {
-				steps := s.pipeline.Get()
-				if it.FirstFrame && !hasActiveOrFailedPipeline(steps) {
+				cur := s.selectedInstance()
+				if cur == nil || cur.PID != it.PID {
+					return nil
+				}
+				a := s.instanceLaunchAttempt(*cur)
+				if a == nil {
 					return nil
 				}
 				return core.View{
@@ -613,7 +617,7 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 						core.View{
 							Style:    core.Style{Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceL)},
 							StyleFunc: func() core.Style { return core.Style{Background: colors.Surface()} },
-							Children: []core.Node{renderPipeline(cx, steps)},
+							Children: []core.Node{renderLaunchAttemptStrip(cx, s, *a)},
 						},
 						hDivider(colors),
 					},

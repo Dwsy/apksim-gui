@@ -365,6 +365,12 @@ func (m *ProcessManager) Start(env EnvInfo, opts LaunchOptions, onLog func(line 
 	return mp, nil
 }
 
+func (m *ProcessManager) Owns(mp *ManagedProcess) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.procs[mp.PID] == mp
+}
+
 func (m *ProcessManager) ManagedPIDs() map[int]bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()

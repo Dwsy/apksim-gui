@@ -150,6 +150,68 @@ func withTMPDIR(env []string) []string {
 	return append(out, "TMPDIR=/tmp")
 }
 
+type StartupObservation struct {
+	FirstFrame bool
+	AdbPort int
+	ControlPort int
+}
+
+func AnnouncedRuntimePID(env EnvInfo, line, apk string, startedAt time.Time) int {
+	if !strings.HasPrefix(line, "[apksim] data slot ") {
+		return 0
+	}
+	i := strings.LastIndex(line, " pid ")
+	if i < len("[apksim] data slot ") {
+		return 0
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(line[i+5:]))
+	if err != nil || pid <= 0 || !processAlive(pid) {
+		return 0
+	}
+	slotPath := strings.TrimPrefix(line[:i], "[apksim] data slot ")
+	dataRoot := filepath.Join(env.StateDir, "cache", "data")
+	rel, err := filepath.Rel(dataRoot, slotPath)
+	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return 0
+	}
+	if !(SlotInfo{Path: slotPath}).HeldBy(pid) {
+		return 0
+	}
+	infoPath := filepath.Join(env.StateDir, "tmp", strconv.Itoa(pid), "launch.info")
+	info, err := os.Lstat(infoPath)
+	if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(startedAt) {
+		return 0
+	}
+	want, err := filepath.Abs(apk)
+	if err != nil {
+		return 0
+	}
+	got, err := filepath.Abs(readKVFile(infoPath)["apk"])
+	if err != nil || filepath.Clean(got) != filepath.Clean(want) {
+		return 0
+	}
+	return pid
+}
+
+func ReadStartupObservation(env EnvInfo, pid int, startedAt time.Time) StartupObservation {
+	dir := filepath.Join(env.StateDir, "tmp", strconv.Itoa(pid))
+	fresh := func(name string) bool {
+		fi, err := os.Stat(filepath.Join(dir, name))
+		return err == nil && !fi.ModTime().Before(startedAt)
+	}
+	port := func(name string) int {
+		if !fresh(name) {
+			return 0
+		}
+		return readPortFile(filepath.Join(dir, name))
+	}
+	return StartupObservation{
+		FirstFrame: fresh("first-frame"),
+		AdbPort: port("adb.port"),
+		ControlPort: port("control.port"),
+	}
+}
+
 func ListInstances(env EnvInfo) []Instance {
 	return ListInstancesWithMetrics(env, false)
 }

@@ -13,7 +13,10 @@ import (
 func Root(cx *core.Scope) core.Node {
 	_ = workspaceui.Apply(cx)
 	workspaceui.KeepWindow(cx, 680, 520)
-	s := newAppState(cx)
+	return renderApp(cx, newAppState(cx))
+}
+
+func renderApp(cx *core.Scope, s *appState) core.Node {
 	navigate := func(id string) {
 		s.launchSheetOpen.Set(false)
 		s.setSection(id)
@@ -97,6 +100,18 @@ func Root(cx *core.Scope) core.Node {
 						Size:    ui.SizeSmall,
 						Variant: ui.ButtonPrimary,
 						OnPress: func() { s.openLaunchSheet("general") },
+					}
+				},
+			},
+			core.Show{
+				When: func() bool { return s.launchSheetOpen.Get() || s.section.Get() == navApps || s.section.Get() == navInstances },
+				Then: func(*core.Scope) core.Node {
+					return ui.Button{
+						Text: s.t("启动记录"),
+						Icon: lucide.Clock,
+						Size: ui.SizeSmall,
+						Variant: ui.ButtonSecondary,
+						OnPress: func() { s.launchHistoryOpen.Set(true) },
 					}
 				},
 			},
@@ -287,7 +302,7 @@ func Root(cx *core.Scope) core.Node {
 			dropOverlay,
 			core.View{
 				Style:    core.Style{FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
-				Children: []core.Node{workspaceui.Frame(shell, noticeNode, confirmNode, noteDialogNode)},
+				Children: []core.Node{workspaceui.Frame(shell, noticeNode, confirmNode, noteDialogNode, renderLaunchHistory(cx, s))},
 			},
 		},
 	}

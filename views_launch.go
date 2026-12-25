@@ -16,7 +16,10 @@ func renderLaunchView(cx *core.Scope, s *appState) core.Node {
 	colors := ui.ColorsOf(cx)
 
 	pipelineStrip := core.Dynamic(func(cx *core.Scope) core.Node {
-		return renderPipeline(cx, s.pipeline.Get())
+		if a := s.formLaunchAttempt(); a != nil {
+			return renderLaunchAttemptStrip(cx, s, *a)
+		}
+		return nil
 	})
 
 	tabs := ui.Tabs[string]{

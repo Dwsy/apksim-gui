@@ -208,7 +208,13 @@ type appState struct {
 	compatLoading *core.Signal[bool]
 	compatError   *core.Signal[string]
 
-	pipeline *sliceSignal[pipelineStep]
+	compatRunID uint64
+	launchAttempts *sliceSignal[launchAttempt]
+	launchSeq uint64
+	launchHistoryOpen *core.Signal[bool]
+	formLaunchID *core.Signal[uint64]
+	focusLaunchID uint64
+	liveLaunches map[int]uint64
 
 	// Control panel
 	controlCmd    *core.Signal[string]
@@ -328,6 +334,7 @@ func newAppState(cx *core.Scope) *appState {
 		_ = json.Unmarshal([]byte(raw), &savedHistory)
 	}
 	savedHistory = dedupeHistory(savedHistory)
+	savedLaunches, launchSeq := loadLaunchAttempts(cx)
 
 	savedNotes := map[string]string{}
 	if raw, ok := cx.Storage().GetItem(instanceNotesStorageKey); ok {
@@ -455,7 +462,11 @@ func newAppState(cx *core.Scope) *appState {
 		compatReport:  core.NewSignal[*apksim.CompatReport](cx, nil),
 		compatLoading: core.NewSignal(cx, false),
 		compatError:   core.NewSignal(cx, ""),
-		pipeline:      newSliceSignal(cx, defaultPipeline()),
+		launchAttempts: newSliceSignal(cx, savedLaunches),
+		launchSeq: launchSeq,
+		launchHistoryOpen: core.NewSignal(cx, false),
+		formLaunchID: core.NewSignal[uint64](cx, 0),
+		liveLaunches: map[int]uint64{},
 		controlCmd:    core.NewSignal(cx, "ping"),
 		controlOutput: core.NewSignal(cx, ""),
 		shotPath:      core.NewSignal(cx, ""),
@@ -506,16 +517,6 @@ func newAppState(cx *core.Scope) *appState {
 	return s
 }
 
-func defaultPipeline() []pipelineStep {
-	return []pipelineStep{
-		{Title: "compat 预检", Detail: "静态检查 ABI、16KB 页与缺失符号", State: stepReady},
-		{Title: "分配数据槽", Detail: "default / instance-N / NAME-N", State: stepReady},
-		{Title: "启动进程", Detail: "自动注入 TMPDIR=/tmp", State: stepReady},
-		{Title: "首帧就绪", Detail: "等待 tmp/<PID>/first-frame", State: stepReady},
-		{Title: "adb / control 就绪", Detail: "读取调试端口与控制口", State: stepReady},
-	}
-}
-
 func (s *appState) setAppearance(a core.Appearance) {
 	s.appearance.Set(a)
 	s.cx.SetAppearance(a)
@@ -559,6 +560,9 @@ func (s *appState) setPerfMonitor(enabled bool) {
 }
 
 func (s *appState) setSection(id string) {
+	if id != navInstances {
+		s.focusLaunchID = 0
+	}
 	s.section.Set(id)
 	s.sectionOn.Store(id)
 	if s.shouldCollectMetrics() {
@@ -787,6 +791,7 @@ func (s *appState) selectedHistoryUntracked() *historyInstance {
 }
 
 func (s *appState) selectHistoryItem(h historyInstance) {
+	s.focusLaunchID = 0
 	s.selectedPID.Set(0)
 	s.selectedHistoryKey.Set(h.key())
 }
@@ -945,6 +950,8 @@ func (s *appState) resetLaunchForm() {
 	s.newSdcardFile.Set("")
 	s.newSetting.Set("")
 	s.newBroadcast.Set("")
+	s.compatRunID++
+	s.formLaunchID.Set(0)
 	s.compatReport.Set(nil)
 	s.compatLoading.Set(false)
 	s.compatError.Set("")
@@ -997,6 +1004,8 @@ func (s *appState) applyPresetSilent(p apksim.LaunchPreset) {
 	s.newSdcardFile.Set("")
 	s.newSetting.Set("")
 	s.newBroadcast.Set("")
+	s.compatRunID++
+	s.formLaunchID.Set(0)
 	s.compatReport.Set(nil)
 	s.compatLoading.Set(false)
 	s.compatError.Set("")
@@ -1022,6 +1031,8 @@ func (s *appState) requestDeletePreset(p apksim.LaunchPreset) {
 }
 
 func (s *appState) openLaunchSheet(tab string) {
+	s.focusLaunchID = 0
+	s.formLaunchID.Set(0)
 	if tab != "" {
 		s.launchTab.Set(tab)
 	}
@@ -1060,6 +1071,7 @@ func (s *appState) applyAutoRefreshedInstances(insts []apksim.Instance) {
 	s.recordStoppedInstances(insts)
 	prev := s.instances.GetUntracked()
 	if instancesSignature(prev) == instancesSignature(insts) {
+		s.focusLaunchedInstance(insts)
 		return
 	}
 	structChanged := instancesStructureSignature(prev) != instancesStructureSignature(insts)
@@ -1082,6 +1094,7 @@ func (s *appState) applyAutoRefreshedInstances(insts []apksim.Instance) {
 	if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 && s.selectedHistoryKey.GetUntracked() == "" {
 		s.selectedPID.Set(insts[0].PID)
 	}
+	s.focusLaunchedInstance(insts)
 	s.ensureLogcatForSelected()
 }
 
@@ -1165,9 +1178,10 @@ func (s *appState) refresh() {
 					s.selectedPID.Set(0)
 				}
 			}
-			if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 {
+			if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 && s.selectedHistoryKey.GetUntracked() == "" {
 				s.selectedPID.Set(insts[0].PID)
 			}
+			s.focusLaunchedInstance(insts)
 			s.ensureLogcatForSelected()
 		})
 	}()
@@ -1304,10 +1318,6 @@ func (s *appState) launchNewAppInstance(app apksim.AppEntry, slotPrefix string, 
 	opts := s.buildAppLaunchOptions(app)
 	trimmed := strings.TrimSpace(slotPrefix)
 	if trimmed != "" {
-		if !apksim.IsValidSlotPrefix(trimmed) {
-			s.showNotice(ui.ToastWarning, s.t("数据槽前缀无效"), s.t("请使用小写字母开头、仅含 [a-z0-9] 且长度 1-16 的名称（例如 dev1），不要包含连字符。"))
-			return
-		}
 		opts.DataSlots = trimmed
 	}
 	opts.Fresh = fresh
@@ -1491,41 +1501,38 @@ func (s *appState) runCompat() {
 		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("请先填写 APK / .apks / .xapk / splits 目录路径。"))
 		return
 	}
+	s.compatRunID++
+	runID := s.compatRunID
 	s.compatLoading.Set(true)
 	s.compatError.Set("")
-	s.updatePipeline(0, stepRunning, s.t("正在执行 compat --json"), "")
+	s.compatReport.Set(nil)
 	go func() {
 		report, err := apksim.RunCompat(context.Background(), s.env, apk)
 		s.cx.Post(func() {
+			if s.compatRunID != runID {
+				return
+			}
 			s.compatLoading.Set(false)
+			if strings.TrimSpace(s.apkPath.GetUntracked()) != apk {
+				return
+			}
 			if err != nil {
 				s.compatError.Set(err.Error())
-				s.updatePipeline(0, stepFailed, s.t("静态预检出错"), err.Error())
 				s.showNotice(ui.ToastError, s.t("compat 预检失败"), err.Error())
 				return
 			}
 			s.compatReport.Set(report)
-			s.updatePipeline(0, stepDone, fmt.Sprintf("%s · min API %d / target %d", report.Package, report.MinSDK, report.TargetSDK), "")
 		})
 	}()
-}
-
-func (s *appState) updatePipeline(idx int, state uint8, detail, errMsg string) {
-	steps := append([]pipelineStep{}, s.pipeline.GetUntracked()...)
-	if idx < 0 || idx >= len(steps) {
-		return
-	}
-	steps[idx].State = state
-	if detail != "" {
-		steps[idx].Detail = detail
-	}
-	steps[idx].Error = errMsg
-	s.pipeline.Set(steps)
 }
 
 func (s *appState) launchWithConfirm(opts apksim.LaunchOptions) {
 	if strings.TrimSpace(opts.APK) == "" {
 		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("请先填写 APK 路径再启动。"))
+		return
+	}
+	if _, err := opts.BuildArgs(); err != nil {
+		s.startOne(opts)
 		return
 	}
 	if opts.Fresh {
@@ -1543,80 +1550,6 @@ func (s *appState) launchWithConfirm(opts apksim.LaunchOptions) {
 		return
 	}
 	s.startOne(opts)
-}
-
-func (s *appState) startOne(opts apksim.LaunchOptions) {
-	s.pipeline.Set(defaultPipeline())
-	slotName := "auto (default/instance-N)"
-	if opts.DataSlots != "" {
-		slotName = opts.DataSlots + "-N"
-	}
-	s.updatePipeline(1, stepDone, s.t("目标数据槽: ")+slotName, "")
-	s.updatePipeline(2, stepRunning, s.t("正在启动 apksim 子进程"), "")
-
-	mp, err := s.procs.Start(s.env, opts, func(line string) {
-		s.appendLogSource(apksim.LogSourceProcess, line)
-	}, func(pid int, waitErr error) {
-		s.cx.Post(func() {
-			if waitErr != nil {
-				s.showNotice(ui.ToastWarning, fmt.Sprintf(s.t("实例 %d 已退出"), pid), waitErr.Error())
-			}
-			s.refresh()
-		})
-	})
-	if err != nil {
-		s.updatePipeline(2, stepFailed, s.t("启动失败"), err.Error())
-		s.showNotice(ui.ToastError, s.t("启动失败"), err.Error())
-		return
-	}
-
-	s.updatePipeline(2, stepDone, fmt.Sprintf(s.t("PID %d 已启动"), mp.PID), "")
-	s.updatePipeline(3, stepRunning, s.t("等待首帧标记文件"), "")
-	s.updatePipeline(4, stepRunning, s.t("等待端口写入"), "")
-	s.launchSheetOpen.Set(false)
-	s.setSection(navInstances)
-	s.setInstanceTab("logs")
-
-	go s.pollStartup(mp.PID)
-}
-
-func (s *appState) pollStartup(pid int) {
-	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
-		insts := apksim.ListInstances(s.env)
-		var matched *apksim.Instance
-		for i := range insts {
-			if insts[i].PID == pid {
-				matched = &insts[i]
-				break
-			}
-		}
-		if matched != nil {
-			m := *matched
-			s.cx.Post(func() {
-				s.selectedPID.Set(m.PID)
-				if m.FirstFrame {
-					s.updatePipeline(3, stepDone, s.t("首帧已就绪"), "")
-				}
-				if m.AdbPort > 0 || m.ControlPort > 0 {
-					s.updatePipeline(4, stepDone, fmt.Sprintf("adb:%d control:%d", m.AdbPort, m.ControlPort), "")
-				}
-				s.refresh()
-			})
-			if m.FirstFrame && (m.AdbPort > 0 || m.ControlPort > 0) {
-				return
-			}
-		}
-		time.Sleep(500 * time.Millisecond)
-	}
-	s.cx.Post(func() {
-		s.updatePipeline(3, stepFailed, s.t("首帧等待超时"), s.t("请检查 logcat 或 --timeout / 兼容性报告"))
-		steps := s.pipeline.GetUntracked()
-		if len(steps) > 4 && steps[4].State == stepRunning {
-			s.updatePipeline(4, stepSkipped, s.t("已跳过（首帧超时）"), "")
-		}
-		s.refresh()
-	})
 }
 
 func (s *appState) requestStop(inst apksim.Instance) {
@@ -1731,6 +1664,7 @@ func (s *appState) appendLogSource(source, line string) {
 }
 
 func (s *appState) selectInstancePID(pid int) {
+	s.focusLaunchID = 0
 	s.selectedHistoryKey.Set("")
 	if s.selectedPID.GetUntracked() == pid {
 		return
