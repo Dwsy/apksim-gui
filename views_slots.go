@@ -52,7 +52,7 @@ func renderSlotsView(cx *core.Scope, s *appState) core.Node {
 		Children: []core.Node{
 			core.View{
 				Style:     core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceL), Gap: workspaceui.SpaceM},
-				StyleFunc: func() core.Style { return core.Style{Background: colors.Surface()} },
+				StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
 				Children: []core.Node{
 					core.View{
 						Style:    core.Style{MinWidth: core.Pt(280)},
@@ -281,6 +281,12 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 				pkgBadges = append(pkgBadges, ui.Badge{Text: fmt.Sprintf(s.t("%d 运行中"), g.InUse), Variant: ui.BadgeWarn})
 			}
 
+			_ = s.apps.Get()
+			pkgApp := apksim.AppEntry{Label: g.Package}
+			if found := s.findAppEntry(g.Package, "", ""); found != nil {
+				pkgApp = *found
+			}
+			pkgIconNode := renderAppIcon(cx, pkgApp, colors, 22)
 			cardChildren := []core.Node{
 				core.View{
 					Style: core.Style{
@@ -293,7 +299,7 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 						return core.Style{Background: colors.Surface()}
 					},
 					Children: []core.Node{
-						ui.Icon(lucide.Package, 16, colors.Accent),
+						pkgIconNode,
 						core.Text{Content: g.Package, MaxLines: 1, Selectable: core.SelectableOn, Style: ui.TypeBody.Merge(core.Style{FontWeight: ui.Semibold, FlexGrow: 1})},
 						core.View{
 							Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS},
@@ -325,7 +331,10 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 				}
 
 				actions := []core.Node{
-					ui.Badge{Text: stateText, Variant: badgeVar},
+					core.View{
+						Style:    core.Style{Height: core.Pt(24), JustifyContent: core.JustifyCenter},
+						Children: []core.Node{ui.Badge{Text: stateText, Variant: badgeVar}},
+					},
 				}
 				if dbCnt > 0 && firstDB != "" {
 					actions = append(actions, ui.Button{
@@ -368,14 +377,19 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 
 				cardChildren = append(cardChildren,
 					hDivider(colors),
-					ui.ListRow{
-						Icon:     lucide.Folder,
-						IconTint: iconTint,
-						Title:    slot.Name,
-						Subtitle: strings.Join(parts, " · "),
-						Trailing: core.View{
-							Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, FlexShrink: core.Shrink(0)},
-							Children: actions,
+					core.View{
+						Style: core.Style{Padding: core.Symmetric(2, workspaceui.SpaceS)},
+						Children: []core.Node{
+							ui.ListRow{
+								Icon:     lucide.Folder,
+								IconTint: iconTint,
+								Title:    slot.Name,
+								Subtitle: strings.Join(parts, " · "),
+								Trailing: core.View{
+									Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, FlexShrink: core.Shrink(0)},
+									Children: actions,
+								},
+							},
 						},
 					},
 				)
@@ -395,19 +409,40 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 		}
 	}
 
-	return core.View{
-		Style: core.Style{MaxWidth: core.Pt(1040), Width: core.Pct(100), Gap: workspaceui.SpaceM},
+	kpiSidebar := core.View{
+		Style: core.Style{
+			Width:      core.Pt(248),
+			FlexShrink: core.Shrink(0),
+			Gap:        workspaceui.SpaceS,
+		},
 		Children: []core.Node{
-			kpiRow,
-			toolbar,
-			core.View{
-				Style:    core.Style{Gap: workspaceui.SpaceM},
-				Children: groupNodes,
-			},
+			kpiCard(lucide.Folder, colors.Accent, s.t("数据槽总数"), fmt.Sprintf("%d", len(slots))),
+			kpiCard(lucide.Activity, inUseTint, s.t("运行占用"), fmt.Sprintf("%d", inUseCount)),
+			kpiCard(lucide.Database, colors.Accent, s.t("SQLite 库"), fmt.Sprintf("%d", totalDBs)),
+			kpiCard(lucide.File, colors.Muted, "DataStore", fmt.Sprintf("%d", totalPBs)),
 			core.Text{
 				Content:   s.t("根路径：~/Library/Application Support/apksim/cache/data/<包名>/<环境名>/ · 占用中的环境需先停止对应实例后才能删除。"),
-				Style:     ui.TypeCaption,
+				Style:     ui.TypeCaption.Merge(core.Style{Padding: core.Edges{Top: workspaceui.SpaceXS}}),
 				StyleFunc: ui.Colored(colors.Muted),
+			},
+		},
+	}
+
+	_ = kpiRow
+
+	return core.View{
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignStart, Width: core.Pct(100), Gap: workspaceui.SpaceL},
+		Children: []core.Node{
+			kpiSidebar,
+			core.View{
+				Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: workspaceui.SpaceM},
+				Children: []core.Node{
+					toolbar,
+					core.View{
+						Style:    core.Style{Gap: workspaceui.SpaceM},
+						Children: groupNodes,
+					},
+				},
 			},
 		},
 	}
@@ -556,7 +591,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 
 	masterCol := core.View{
 		Style:     core.Style{Width: core.Pt(276), FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
-		StyleFunc: func() core.Style { return core.Style{Background: colors.Surface()} },
+		StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
 		Children: []core.Node{
 			core.View{
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, Padding: core.All(workspaceui.SpaceS)},
@@ -603,87 +638,165 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 				},
 			},
 		)
+		badgeNode := ui.Badge{Text: s.t("空闲"), Variant: ui.BadgeNeutral}
 		if running != nil {
-			headerChildren = append(headerChildren, ui.Badge{Text: fmt.Sprintf(s.t("运行中 · PID %d"), running.PID), Variant: ui.BadgeSuccess})
-		} else {
-			headerChildren = append(headerChildren, ui.Badge{Text: s.t("空闲"), Variant: ui.BadgeNeutral})
+			badgeNode = ui.Badge{Text: fmt.Sprintf(s.t("运行中 · PID %d"), running.PID), Variant: ui.BadgeSuccess}
 		}
-		headerChildren = append(headerChildren, ui.Button{
-			Text:    "Finder",
-			Icon:    lucide.ExternalLink,
-			Size:    ui.SizeSmall,
-			Variant: ui.ButtonSecondary,
-			OnPress: func() {
-				if err := apksim.RevealInFinder(selectedInfo.Path); err != nil {
-					s.showNotice(ui.ToastError, s.t("无法打开 Finder"), err.Error())
-				}
+		headerChildren = append(headerChildren, core.View{
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, FlexShrink: core.Shrink(0)},
+			Children: []core.Node{
+				core.View{
+					Style:    core.Style{Height: core.Pt(24), JustifyContent: core.JustifyCenter},
+					Children: []core.Node{badgeNode},
+				},
+				ui.Button{
+					Text:    "Finder",
+					Icon:    lucide.ExternalLink,
+					Size:    ui.SizeSmall,
+					Variant: ui.ButtonSecondary,
+					OnPress: func() {
+						if err := apksim.RevealInFinder(selectedInfo.Path); err != nil {
+							s.showNotice(ui.ToastError, s.t("无法打开 Finder"), err.Error())
+						}
+					},
+				},
 			},
 		})
 	} else {
 		headerChildren = append(headerChildren, core.Text{Content: s.t("请从左侧选择一个数据库"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
 	}
 
+	tablesCol := core.View{
+		Style: core.Style{
+			Width:      core.Pt(216),
+			FlexShrink: core.Shrink(0),
+			MinHeight:  core.Pt(0),
+		},
+		StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
+		Children: []core.Node{
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				tables := s.dbTables.Get()
+				header := core.View{
+					Style: core.Style{
+						Direction:  core.Row,
+						AlignItems: core.AlignCenter,
+						Gap:        6,
+						Padding:    core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
+					},
+					Children: []core.Node{
+						ui.Icon(lucide.Table, 14, colors.Muted),
+						core.Text{
+							Content:   fmt.Sprintf(s.t("数据表 (%d)"), len(tables)),
+							MaxLines:  1,
+							Style:     ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}),
+							StyleFunc: ui.Colored(colors.Muted),
+						},
+					},
+				}
+				if len(tables) == 0 {
+					return core.View{
+						Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
+						Children: []core.Node{
+							header,
+							hDivider(colors),
+							core.View{
+								Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
+								Children: []core.Node{core.Text{Content: s.t("当前数据库未发现用户数据表。"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
+							},
+						},
+					}
+				}
+				kit := workspaceui.ColorsOf(cx)
+				active := s.selectedTable.Get()
+				rows := make([]core.Node, 0, len(tables))
+				for _, t := range tables {
+					tb := t
+					isSelected := active == tb
+					textColor := colors.Text
+					iconTint := colors.Muted
+					if isSelected {
+						textColor = colors.Accent
+						iconTint = colors.Accent
+					}
+					rows = append(rows, core.View{
+						Role:    core.RoleButton,
+						Label:   tb,
+						OnPress: func(core.PressEvent) { s.selectDBTable(tb) },
+						Style: core.Style{
+							Direction:    core.Row,
+							AlignItems:   core.AlignCenter,
+							Gap:          6,
+							Height:       core.Pt(28),
+							Padding:      core.Symmetric(0, workspaceui.SpaceS),
+							CornerRadius: ui.RadiusControl,
+						},
+						StyleFunc: func() core.Style {
+							if isSelected {
+								return core.Style{Background: kit.Selected()}
+							}
+							return core.Style{Hover: &core.Style{Background: colors.Hover()}}
+						},
+						Children: []core.Node{
+							ui.Icon(lucide.Table, 13, iconTint),
+							core.Text{
+								Content:   tb,
+								MaxLines:  1,
+								Style:     ui.TypeCaption.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)}),
+								StyleFunc: ui.Colored(textColor),
+							},
+						},
+					})
+				}
+				return core.View{
+					Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
+					Children: []core.Node{
+						header,
+						hDivider(colors),
+						core.Scroll{
+							Style: ui.FillRest,
+							Children: []core.Node{
+								core.View{
+									Style:    core.Style{Padding: core.All(workspaceui.SpaceXS), Gap: 2},
+									Children: rows,
+								},
+							},
+						},
+					},
+				}
+			}),
+		},
+	}
+
 	queryCard := core.View{
 		Style: core.Style{
 			CornerRadius: ui.RadiusCard,
 			BorderWidth:  1,
-			Gap:          0,
+			Direction:    core.Row,
+			AlignItems:   core.AlignCenter,
+			Gap:          workspaceui.SpaceXS,
+			Padding:      core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
 		},
 		StyleFunc: func() core.Style { return core.Style{Background: colors.Raised(), BorderColor: colors.Border()} },
 		Children: []core.Node{
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				tables := s.dbTables.Get()
-				if len(tables) == 0 {
-					return core.View{
-						Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
-						Children: []core.Node{core.Text{Content: s.t("当前数据库未发现用户数据表。"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
-					}
-				}
-				btns := make([]core.Node, 0, len(tables))
-				active := s.selectedTable.Get()
-				for _, t := range tables {
-					tb := t
-					variant := ui.ButtonSecondary
-					if active == tb {
-						variant = ui.ButtonTinted
-					}
-					btns = append(btns, ui.Button{
-						Text:    tb,
-						Size:    ui.SizeSmall,
-						Variant: variant,
-						OnPress: func() { s.selectDBTable(tb) },
-					})
-				}
-				return core.View{
-					Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceXS, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
-					Children: btns,
-				}
-			}),
-			hDivider(colors),
-			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
-				Children: []core.Node{
-					core.Input{
-						Label:       s.t("只读 SQL 查询"),
-						Placeholder: "SELECT * FROM table_name LIMIT 50;",
-						Value:       s.dbSQL.Get,
-						OnChange:    s.dbSQL.Set,
-						OnSubmit:    func(string) { s.runDBSQL() },
-						Style: core.Style{
-							FlexGrow:     1,
-							FontSize:     12,
-							Height:       core.Pt(ui.ButtonHeight),
-							CornerRadius: ui.RadiusControl,
-							BorderWidth:  1,
-							Padding:      core.Symmetric(0, workspaceui.SpaceS),
-						},
-						StyleFunc: func() core.Style {
-							return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
-						},
-					},
-					ui.Button{Text: s.t("执行查询"), Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: s.runDBSQL},
+			core.Input{
+				Label:       s.t("只读 SQL 查询"),
+				Placeholder: "SELECT * FROM table_name LIMIT 50;",
+				Value:       s.dbSQL.Get,
+				OnChange:    s.dbSQL.Set,
+				OnSubmit:    func(string) { s.runDBSQL() },
+				Style: core.Style{
+					FlexGrow:     1,
+					FontSize:     12,
+					Height:       core.Pt(ui.ButtonHeight),
+					CornerRadius: ui.RadiusControl,
+					BorderWidth:  1,
+					Padding:      core.Symmetric(0, workspaceui.SpaceS),
+				},
+				StyleFunc: func() core.Style {
+					return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
 				},
 			},
+			ui.Button{Text: s.t("执行查询"), Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: s.runDBSQL},
 		},
 	}
 
@@ -737,16 +850,23 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		Children: []core.Node{
 			core.View{
 				Style:     core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceL)},
-				StyleFunc: func() core.Style { return core.Style{Background: colors.Surface()} },
+				StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
 				Children:  headerChildren,
 			},
 			hDivider(colors),
-			core.Scroll{
-				Style: ui.FillRest,
+			core.View{
+				Style: core.Style{Direction: core.Row, FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
 				Children: []core.Node{
-					core.View{
-						Style:    core.Style{Padding: core.All(workspaceui.SpaceL), Gap: workspaceui.SpaceM},
-						Children: []core.Node{queryCard, resultSection},
+					tablesCol,
+					vDivider(colors),
+					core.Scroll{
+						Style: ui.FillRest,
+						Children: []core.Node{
+							core.View{
+								Style:    core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceM},
+								Children: []core.Node{queryCard, resultSection},
+							},
+						},
 					},
 				},
 			},
