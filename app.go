@@ -24,6 +24,12 @@ func Root(cx *core.Scope) core.Node {
 	cx.OnKey("mod+4", func() { navigate(navSlots) })
 	cx.OnKey("mod+5", func() { navigate(navSettings) })
 	cx.OnKey("mod+,", func() { navigate(navSettings) })
+	cx.OnKey("mod+a", s.handleLogModA)
+	cx.OnKey("escape", func() {
+		if s.launchSheetOpen.Get() {
+			s.launchSheetOpen.Set(false)
+		}
+	})
 
 	shell := workspaceui.Shell{
 		Brand:    "apksim",

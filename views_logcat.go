@@ -72,7 +72,7 @@ func renderControlPanel(cx *core.Scope, s *appState, colors ui.Colors) core.Node
 					Style: core.Style{Gap: workspaceui.SpaceXS},
 					Children: []core.Node{
 						core.Text{Content: s.t("截图预览：") + path, Selectable: core.SelectableOn, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
-						ui.Image{Source: core.Src("file://" + path), Label: "apksim 截图预览", ResizeMode: core.Contain, Style: core.Style{MaxWidth: core.Pt(320), MaxHeight: core.Pt(480), CornerRadius: ui.RadiusControl}},
+						ui.Image{Source: core.Src("file://" + path), Label: s.t("apksim 截图预览"), ResizeMode: core.Contain, Style: core.Style{MaxWidth: core.Pt(320), MaxHeight: core.Pt(480), CornerRadius: ui.RadiusControl}},
 					},
 				}
 			}),
@@ -99,7 +99,10 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 							workspaceui.SearchField{
 								Placeholder: s.t("搜索 TAG、PID 或日志内容..."),
 								Value:       s.logFilter.Get,
-								OnChange:    s.logFilter.Set,
+								OnChange: func(v string) {
+									s.clearLogSelection()
+									s.logFilter.Set(v)
+								},
 							},
 						},
 					},
@@ -112,7 +115,10 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 								Size:     ui.SizeSmall,
 								Label:    s.t("日志来源筛选"),
 								Value:    s.logSourceFilter.Get,
-								OnChange: s.logSourceFilter.Set,
+								OnChange: func(v string) {
+									s.clearLogSelection()
+									s.logSourceFilter.Set(v)
+								},
 								Options: []ui.Option[string]{
 									{Value: "all", Label: s.t("全部")},
 									{Value: apksim.LogSourceLogcat, Label: "logcat"},
@@ -131,7 +137,10 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 								Size:     ui.SizeSmall,
 								Label:    s.t("日志级别筛选"),
 								Value:    s.logLevelFilter.Get,
-								OnChange: s.logLevelFilter.Set,
+								OnChange: func(v string) {
+									s.clearLogSelection()
+									s.logLevelFilter.Set(v)
+								},
 								Options: []ui.Option[string]{
 									{Value: "all", Label: s.t("全部")},
 									{Value: "E", Label: "E"},
@@ -156,60 +165,186 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 						warnCount++
 					}
 				}
-				status := fmt.Sprintf(s.t("共 %d 条 · 错误 %d · 警告 %d"), len(entries), errCount, warnCount)
-				return core.View{
-					Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS},
-					Children: []core.Node{
-						core.Text{Content: status, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
-						core.View{Style: core.Style{FlexGrow: 1}},
+				selCount := s.logSelectedCount()
+				errColor := colors.Muted
+				if errCount > 0 {
+					errColor = colors.Danger
+				}
+				warnColor := colors.Muted
+				if warnCount > 0 {
+					warnColor = colors.Warn
+				}
+				statusChildren := []core.Node{
+					core.Text{Content: fmt.Sprintf(s.t("共 %d 条"), len(entries)), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+					core.Text{Content: "·", Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+					core.Text{Content: fmt.Sprintf(s.t("错误 %d"), errCount), Style: ui.TypeCaption, StyleFunc: ui.Colored(errColor)},
+					core.Text{Content: "·", Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+					core.Text{Content: fmt.Sprintf(s.t("警告 %d"), warnCount), Style: ui.TypeCaption, StyleFunc: ui.Colored(warnColor)},
+				}
+				if selCount > 0 {
+					selChildren := []core.Node{
+						core.Text{
+							Content:   fmt.Sprintf(s.t("已选 %d 条"), selCount),
+							Style:     ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}),
+							StyleFunc: ui.Colored(colors.Accent),
+						},
 						core.View{
-							Style: core.Style{MinWidth: core.Pt(104), FlexShrink: core.Shrink(0)},
+							Style:     core.Style{Width: core.Pt(1), Height: core.Pt(12)},
+							StyleFunc: func() core.Style { return core.Style{Background: colors.Border()} },
+						},
+					}
+					if selCount < s.filteredLogCountUntracked() {
+						selChildren = append(selChildren, core.View{
+							Role:    core.RoleButton,
+							Label:   s.t("全选"),
+							OnPress: func(core.PressEvent) { s.selectAllLogs() },
+							Style: core.Style{
+								Direction:    core.Row,
+								AlignItems:   core.AlignCenter,
+								Height:       core.Pt(18),
+								Padding:      core.Symmetric(0, 6),
+								CornerRadius: 4,
+							},
+							StyleFunc: func() core.Style {
+								return core.Style{Hover: &core.Style{Background: colors.Hover()}}
+							},
 							Children: []core.Node{
-								ui.Tabs[string]{
-									Variant:  ui.TabsSegmented,
-									Equal:    true,
-									Size:     ui.SizeSmall,
-									Label:    s.t("日志显示模式"),
-									Value:    s.logViewMode.Get,
-									OnChange: s.logViewMode.Set,
-									Options: []ui.Option[string]{
-										{Value: "text", Label: s.t("纯文本")},
-										{Value: "cols", Label: s.t("分列")},
-									},
-								},
+								core.Text{Content: s.t("全选"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Text)},
 							},
-						},
-						ui.Button{
-							TextFunc: func() string {
-								if s.logRunning.Get() {
-									return s.t("停止")
-								}
-								return s.t("采集 logcat")
-							},
-							Icon:    lucide.Terminal,
-							Size:    ui.SizeSmall,
-							Variant: ui.ButtonPrimary,
-							OnPress: s.toggleLogcat,
-						},
-						ui.IconButton{
-							Label: s.t("复制当前日志"),
-							Icon:  lucide.Copy,
-							OnPress: func() {
-								text := formatFilteredLogText(s)
+						})
+					}
+					selChildren = append(selChildren,
+						core.View{
+							Role:    core.RoleButton,
+							Label:   s.t("复制选中"),
+							OnPress: func(core.PressEvent) {
+								text := formatSelectedLogText(s)
 								if text == "" {
-									s.showNotice(ui.ToastInfo, s.t("无可复制日志"), s.t("当前筛选条件下没有日志。"))
 									return
 								}
 								cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(text)}}}})
-								s.showNotice(ui.ToastSuccess, s.t("已复制日志"), fmt.Sprintf(s.t("共 %d 字节"), len(text)))
+								s.showNotice(ui.ToastSuccess, s.t("已复制选中日志"), fmt.Sprintf(s.t("共 %d 条"), selCount))
+							},
+							Style: core.Style{
+								Direction:    core.Row,
+								AlignItems:   core.AlignCenter,
+								Gap:          4,
+								Height:       core.Pt(18),
+								Padding:      core.Symmetric(0, 6),
+								CornerRadius: 4,
+							},
+							StyleFunc: func() core.Style {
+								return core.Style{Hover: &core.Style{Background: colors.Hover()}}
+							},
+							Children: []core.Node{
+								ui.Icon(lucide.Copy, 12, colors.Text),
+								core.Text{Content: s.t("复制"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Text)},
 							},
 						},
-						ui.IconButton{
-							Label:   s.t("清空日志"),
-							Icon:    lucide.Trash,
-							OnPress: func() { s.logEntries.Set([]apksim.LogEntry{}) },
+						core.View{
+							Role:    core.RoleButton,
+							Label:   s.t("取消选择"),
+							OnPress: func(core.PressEvent) { s.clearLogSelection() },
+							Style: core.Style{
+								Width:          core.Pt(18),
+								Height:         core.Pt(18),
+								CornerRadius:   4,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifyCenter,
+							},
+							StyleFunc: func() core.Style {
+								return core.Style{Hover: &core.Style{Background: colors.Hover()}}
+							},
+							Children: []core.Node{
+								ui.Icon(lucide.X, 12, colors.Muted),
+							},
+						},
+					)
+					selBar := core.View{
+						Style: core.Style{
+							Direction:    core.Row,
+							AlignItems:   core.AlignCenter,
+							Gap:          6,
+							Height:       core.Pt(24),
+							Padding:      core.Edges{Left: 8, Right: 4},
+							CornerRadius: ui.RadiusControl,
+							BorderWidth:  1,
+							Margin:       core.Edges{Left: 6},
+						},
+						StyleFunc: func() core.Style {
+							return core.Style{Background: colors.Surface(), BorderColor: colors.Border()}
+						},
+						Children: selChildren,
+					}
+					statusChildren = append(statusChildren, selBar)
+				}
+				statusChildren = append(statusChildren,
+					core.View{Style: core.Style{FlexGrow: 1}},
+					core.View{
+						Style: core.Style{MinWidth: core.Pt(104), FlexShrink: core.Shrink(0)},
+						Children: []core.Node{
+							ui.Tabs[string]{
+								Variant:  ui.TabsSegmented,
+								Equal:    true,
+								Size:     ui.SizeSmall,
+								Label:    s.t("日志显示模式"),
+								Value:    s.logViewMode.Get,
+								OnChange: s.logViewMode.Set,
+								Options: []ui.Option[string]{
+									{Value: "text", Label: s.t("纯文本")},
+									{Value: "cols", Label: s.t("分列")},
+								},
+							},
 						},
 					},
+					ui.Button{
+						TextFunc: func() string {
+							if s.logRunning.Get() {
+								return s.t("停止")
+							}
+							return s.t("采集 logcat")
+						},
+						Icon:    lucide.Terminal,
+						Size:    ui.SizeSmall,
+						Variant: ui.ButtonPrimary,
+						OnPress: s.toggleLogcat,
+					},
+					ui.IconButton{
+						Label:    s.t("全选日志 (双击 Cmd+A)"),
+						Icon:     lucide.CheckCheck,
+						Disabled: func() bool { return s.filteredLogCountUntracked() == 0 },
+						OnPress:  s.selectAllLogs,
+					},
+					ui.IconButton{
+						Label: s.t("复制当前日志"),
+						Icon:  lucide.Copy,
+						OnPress: func() {
+							text := formatSelectedLogText(s)
+							copiedLabel := s.t("已复制选中日志")
+							if text == "" {
+								text = formatFilteredLogText(s)
+								copiedLabel = s.t("已复制日志")
+							}
+							if text == "" {
+								s.showNotice(ui.ToastInfo, s.t("无可复制日志"), s.t("当前筛选条件下没有日志。"))
+								return
+							}
+							cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(text)}}}})
+							s.showNotice(ui.ToastSuccess, copiedLabel, fmt.Sprintf(s.t("共 %d 字节"), len(text)))
+						},
+					},
+					ui.IconButton{
+						Label: s.t("清空日志"),
+						Icon:  lucide.Trash,
+						OnPress: func() {
+							s.clearLogSelection()
+							s.logEntries.Set([]apksim.LogEntry{})
+						},
+					},
+				)
+				return core.View{
+					Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS},
+					Children: statusChildren,
 				}
 			}),
 		},
@@ -245,79 +380,76 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 		},
 	}
 
-	listArea := core.Scroll{
-		Style: ui.FillRest,
+	filteredLogs := core.NewMemo(cx, func() *[]apksim.LogEntry {
+		filter := strings.ToLower(strings.TrimSpace(s.logFilter.Get()))
+		srcFilter := s.logSourceFilter.Get()
+		lvFilter := s.logLevelFilter.Get()
+		raw := s.logEntries.Get()
+
+		matched := make([]apksim.LogEntry, 0, len(raw))
+		for _, e := range raw {
+			if srcFilter != "all" && e.Source != srcFilter {
+				continue
+			}
+			if lvFilter != "all" && e.Level != lvFilter {
+				continue
+			}
+			if filter != "" && !strings.Contains(strings.ToLower(e.Raw), filter) {
+				continue
+			}
+			matched = append(matched, e)
+		}
+		return &matched
+	})
+
+	rowEntry := func(idx int) (apksim.LogEntry, bool) {
+		items := *filteredLogs.Get()
+		if idx < 0 || idx >= len(items) {
+			return apksim.LogEntry{}, false
+		}
+		return items[idx], true
+	}
+
+	emptyState := core.View{
+		Style: core.Style{Padding: core.All(workspaceui.SpaceXL)},
 		Children: []core.Node{
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				filter := strings.ToLower(strings.TrimSpace(s.logFilter.Get()))
-				srcFilter := s.logSourceFilter.Get()
-				lvFilter := s.logLevelFilter.Get()
-				mode := s.logViewMode.Get()
-				raw := s.logEntries.Get()
-
-				var matched []apksim.LogEntry
-				for _, e := range raw {
-					if srcFilter != "all" && e.Source != srcFilter {
-						continue
-					}
-					if lvFilter != "all" && e.Level != lvFilter {
-						continue
-					}
-					if filter != "" && !strings.Contains(strings.ToLower(e.Raw), filter) {
-						continue
-					}
-					matched = append(matched, e)
-				}
-				if len(matched) == 0 {
-					return core.View{
-						Style: core.Style{Padding: core.All(workspaceui.SpaceXL)},
-						Children: []core.Node{
-							workspaceui.EmptyState{
-								Icon:  lucide.ScrollText,
-								Title: s.t("暂无匹配日志"),
-								Hint:  s.t("点击下方或右上角「采集 logcat」开始实时读取，或调整来源与级别筛选。"),
-								Actions: []core.Node{
-									ui.Button{
-										TextFunc: func() string {
-											if s.logRunning.Get() {
-												return s.t("停止采集")
-											}
-											return s.t("开始采集 logcat")
-										},
-										Icon:    lucide.Terminal,
-										Variant: ui.ButtonPrimary,
-										OnPress: s.toggleLogcat,
-									},
-								},
-							},
+			workspaceui.EmptyState{
+				Icon:  lucide.ScrollText,
+				Title: s.t("暂无匹配日志"),
+				Hint:  s.t("点击下方或右上角「采集 logcat」开始实时读取，或调整来源与级别筛选。"),
+				Actions: []core.Node{
+					ui.Button{
+						TextFunc: func() string {
+							if s.logRunning.Get() {
+								return s.t("停止采集")
+							}
+							return s.t("开始采集 logcat")
 						},
-					}
-				}
-
-				if mode == "cols" {
-					rows := make([]core.Node, 0, len(matched))
-					for idx, e := range matched {
-						rows = append(rows, renderLogColumnRow(cx, idx, e, colors))
-					}
-					return core.View{Children: rows}
-				}
-				// 真正的单块连续可选择纯文本，支持原生鼠标拖选多行与 ⌘C 复制
-				lines := make([]string, 0, len(matched))
-				for _, e := range matched {
-					lines = append(lines, fmt.Sprintf("%s %s %s/%s: %s", e.Time, logPIDLabel(e), e.Level, e.Tag, e.Message))
-				}
-				return core.View{
-					Style: core.Style{Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceL)},
-					Children: []core.Node{
-						core.Text{
-							Content:    strings.Join(lines, "\n"),
-							Selectable: core.SelectableOn,
-							Style:      core.Style{FontSize: 12},
-							StyleFunc:  ui.Colored(colors.Text),
-						},
+						Icon:    lucide.Terminal,
+						Variant: ui.ButtonPrimary,
+						OnPress: s.toggleLogcat,
 					},
-				}
-			}),
+				},
+			},
+		},
+	}
+
+	listArea := core.List{
+		Style:         ui.FillRest,
+		EstimatedSize: 22,
+		MaxCells:      64,
+		Alignment:     core.ListAlignStart,
+		MaintainVisibleContentPosition: &core.VisibleContentPosition{
+			AutoscrollToBottomThreshold: 40,
+		},
+		Count:         func() int { return len(*filteredLogs.Get()) },
+		RowType:       func(int) any { return s.logViewMode.Get() },
+		Empty:         emptyState,
+		Row: func(cx *core.Scope, row core.ListRow) core.Node {
+			if row.Type() == "cols" {
+				return renderVirtualizedLogColumnRow(cx, s, row, rowEntry, colors)
+			}
+			return renderVirtualizedLogTextRow(cx, s, row, rowEntry, colors)
 		},
 	}
 
@@ -325,6 +457,35 @@ func renderStructuredLogs(cx *core.Scope, s *appState, colors ui.Colors) core.No
 		Style:    ui.FillRest,
 		Children: []core.Node{filterBar, hDivider(colors), colHeader, listArea},
 	}
+}
+
+func formatSelectedLogText(s *appState) string {
+	if len(s.logSelected) == 0 {
+		return ""
+	}
+	filter := strings.ToLower(strings.TrimSpace(s.logFilter.GetUntracked()))
+	srcFilter := s.logSourceFilter.GetUntracked()
+	lvFilter := s.logLevelFilter.GetUntracked()
+	raw := s.logEntries.GetUntracked()
+
+	var lines []string
+	idx := 0
+	for _, e := range raw {
+		if srcFilter != "all" && e.Source != srcFilter {
+			continue
+		}
+		if lvFilter != "all" && e.Level != lvFilter {
+			continue
+		}
+		if filter != "" && !strings.Contains(strings.ToLower(e.Raw), filter) {
+			continue
+		}
+		if s.logSelected[idx] {
+			lines = append(lines, fmt.Sprintf("%s %s %s/%s: %s", e.Time, logPIDLabel(e), e.Level, e.Tag, e.Message))
+		}
+		idx++
+	}
+	return strings.Join(lines, "\n")
 }
 
 func formatFilteredLogText(s *appState) string {
@@ -378,26 +539,70 @@ func logLevelColor(colors ui.Colors, level string) func() core.Color {
 	}
 }
 
-func renderLogColumnRow(cx *core.Scope, idx int, e apksim.LogEntry, colors ui.Colors) core.Node {
+func renderVirtualizedLogTextRow(cx *core.Scope, s *appState, row core.ListRow, rowEntry func(int) (apksim.LogEntry, bool), colors ui.Colors) core.Node {
+	kit := workspaceui.ColorsOf(cx)
+	return core.View{
+		NoFocus: true,
+		OnPress: func(ev core.PressEvent) {
+			s.toggleLogRowSelection(row.Index(), ev.Modifiers)
+		},
+		Style: core.Style{
+			Padding: core.Symmetric(2, workspaceui.SpaceL),
+		},
+		StyleFunc: func() core.Style {
+			idx := row.Index()
+			e, ok := rowEntry(idx)
+			if !ok {
+				return core.Style{}
+			}
+			if s.isLogRowSelected(idx) {
+				return core.Style{Background: kit.Selected()}
+			}
+			if e.Level == "E" {
+				return core.Style{Background: kit.Fill(workspaceui.Danger)}
+			}
+			if e.Level == "W" {
+				return core.Style{Background: kit.Fill(workspaceui.Warning)}
+			}
+			return core.Style{}
+		},
+		Children: []core.Node{
+			core.Text{
+				ContentFunc: func() string {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return ""
+					}
+					return fmt.Sprintf("%s %s %s/%s: %s", e.Time, logPIDLabel(e), e.Level, e.Tag, e.Message)
+				},
+				Selectable: core.SelectableOn,
+				Style:      core.Style{FontSize: 12},
+				StyleFunc: func() core.Style {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return core.Style{Color: colors.Text()}
+					}
+					switch e.Level {
+					case "E":
+						return core.Style{Color: colors.Danger()}
+					case "W":
+						return core.Style{Color: colors.Warn()}
+					case "I":
+						return core.Style{Color: colors.Up()}
+					case "D":
+						return core.Style{Color: colors.Accent()}
+					default:
+						return core.Style{Color: colors.Text()}
+					}
+				},
+			},
+		},
+	}
+}
+
+func renderVirtualizedLogColumnRow(cx *core.Scope, s *appState, row core.ListRow, rowEntry func(int) (apksim.LogEntry, bool), colors ui.Colors) core.Node {
 	kit := workspaceui.ColorsOf(cx)
 	mono := core.Style{FontSize: 12}
-
-	lvTone := workspaceui.Neutral
-	msgColor := colors.Text
-	tagColor := colors.Muted
-	switch e.Level {
-	case "E":
-		lvTone = workspaceui.Danger
-		msgColor = colors.Danger
-		tagColor = colors.Danger
-	case "W":
-		lvTone = workspaceui.Warning
-		msgColor = colors.Warn
-	case "I":
-		lvTone = workspaceui.Success
-	case "D":
-		lvTone = workspaceui.Accent
-	}
 
 	lvChip := core.View{
 		Style: core.Style{
@@ -408,18 +613,49 @@ func renderLogColumnRow(cx *core.Scope, idx int, e apksim.LogEntry, colors ui.Co
 			JustifyContent: core.JustifyCenter,
 		},
 		StyleFunc: func() core.Style {
-			return core.Style{Background: kit.Fill(lvTone)}
+			e, ok := rowEntry(row.Index())
+			if !ok {
+				return core.Style{Background: kit.Fill(workspaceui.Neutral)}
+			}
+			switch e.Level {
+			case "E":
+				return core.Style{Background: kit.Fill(workspaceui.Danger)}
+			case "W":
+				return core.Style{Background: kit.Fill(workspaceui.Warning)}
+			case "I":
+				return core.Style{Background: kit.Fill(workspaceui.Success)}
+			case "D":
+				return core.Style{Background: kit.Fill(workspaceui.Accent)}
+			default:
+				return core.Style{Background: kit.Fill(workspaceui.Neutral)}
+			}
 		},
 		Children: []core.Node{
 			core.Text{
-				Content:   e.Level,
-				Style:     core.Style{FontSize: 11},
-				StyleFunc: ui.Colored(logLevelColor(colors, e.Level)),
+				ContentFunc: func() string {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return ""
+					}
+					return e.Level
+				},
+				Style: core.Style{FontSize: 11},
+				StyleFunc: func() core.Style {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return core.Style{Color: colors.Muted()}
+					}
+					return core.Style{Color: logLevelColor(colors, e.Level)()}
+				},
 			},
 		},
 	}
 
 	return core.View{
+		NoFocus: true,
+		OnPress: func(ev core.PressEvent) {
+			s.toggleLogRowSelection(row.Index(), ev.Modifiers)
+		},
 		Style: core.Style{
 			Direction:  core.Row,
 			AlignItems: core.AlignCenter,
@@ -427,6 +663,14 @@ func renderLogColumnRow(cx *core.Scope, idx int, e apksim.LogEntry, colors ui.Co
 			Padding:    core.Symmetric(3, workspaceui.SpaceL),
 		},
 		StyleFunc: func() core.Style {
+			idx := row.Index()
+			e, ok := rowEntry(idx)
+			if !ok {
+				return core.Style{}
+			}
+			if s.isLogRowSelected(idx) {
+				return core.Style{Background: kit.Selected()}
+			}
 			if e.Level == "E" {
 				return core.Style{Background: kit.Fill(workspaceui.Danger)}
 			}
@@ -439,11 +683,73 @@ func renderLogColumnRow(cx *core.Scope, idx int, e apksim.LogEntry, colors ui.Co
 			return core.Style{}
 		},
 		Children: []core.Node{
-			core.Text{Content: e.Time, MaxLines: 1, Style: mono.Merge(core.Style{Width: core.Pt(86)}), StyleFunc: ui.Colored(colors.Muted)},
-			core.Text{Content: logPIDLabel(e), MaxLines: 1, Style: mono.Merge(core.Style{Width: core.Pt(52)}), StyleFunc: ui.Colored(colors.Muted)},
-			core.Text{Content: e.Tag, MaxLines: 1, Style: mono.Merge(core.Style{Width: core.Pt(160)}), StyleFunc: ui.Colored(tagColor)},
+			core.Text{
+				ContentFunc: func() string {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return ""
+					}
+					return e.Time
+				},
+				MaxLines:  1,
+				Style:     mono.Merge(core.Style{Width: core.Pt(86)}),
+				StyleFunc: ui.Colored(colors.Muted),
+			},
+			core.Text{
+				ContentFunc: func() string {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return ""
+					}
+					return logPIDLabel(e)
+				},
+				MaxLines:  1,
+				Style:     mono.Merge(core.Style{Width: core.Pt(52)}),
+				StyleFunc: ui.Colored(colors.Muted),
+			},
+			core.Text{
+				ContentFunc: func() string {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return ""
+					}
+					return e.Tag
+				},
+				MaxLines: 1,
+				Style:    mono.Merge(core.Style{Width: core.Pt(160)}),
+				StyleFunc: func() core.Style {
+					e, ok := rowEntry(row.Index())
+					if ok && e.Level == "E" {
+						return core.Style{Color: colors.Danger()}
+					}
+					return core.Style{Color: colors.Muted()}
+				},
+			},
 			lvChip,
-			core.Text{Content: e.Message, Selectable: core.SelectableOn, Style: mono.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}), StyleFunc: ui.Colored(msgColor)},
+			core.Text{
+				ContentFunc: func() string {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return ""
+					}
+					return e.Message
+				},
+				Selectable: core.SelectableOn,
+				Style:      mono.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}),
+				StyleFunc: func() core.Style {
+					e, ok := rowEntry(row.Index())
+					if !ok {
+						return core.Style{Color: colors.Text()}
+					}
+					if e.Level == "E" {
+						return core.Style{Color: colors.Danger()}
+					}
+					if e.Level == "W" {
+						return core.Style{Color: colors.Warn()}
+					}
+					return core.Style{Color: colors.Text()}
+				},
+			},
 		},
 	}
 }

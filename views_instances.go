@@ -33,32 +33,66 @@ func hDivider(colors ui.Colors) core.Node {
 
 func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 	colors := ui.ColorsOf(cx)
-	filtered := s.filteredInstances()
-	filteredHist := s.filteredHistory()
-	filterMode := s.instanceFilter.Get()
-
-	if len(s.instances.Get()) == 0 && len(s.instanceHistory.Get()) == 0 {
-		return core.Scroll{
-			Style: ui.FillRest,
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{Padding: core.All(workspaceui.SpaceXL)},
-					Children: []core.Node{
-						workspaceui.EmptyState{
-							Icon:  lucide.Layers,
-							Title: s.t("当前无运行中实例"),
-							Hint:  s.t("可直接将 APK / .apks / .xapk / splits 目录拖入窗口启动，或在「应用」页一键启动 / 多开。"),
-							Actions: []core.Node{
-								ui.Button{Text: s.t("导入 APK"), Icon: lucide.Play, Variant: ui.ButtonPrimary, OnPress: func() { s.openLaunchSheet("general") }},
-								ui.Button{Text: s.t("前往应用"), Icon: lucide.LayoutGrid, Variant: ui.ButtonSecondary, OnPress: func() { s.section.Set(navApps) }},
-								ui.Button{Text: s.t("刷新"), Icon: lucide.RefreshCw, Variant: ui.ButtonSecondary, OnPress: s.refresh},
+	isEmpty := core.NewMemo(cx, func() bool {
+		return len(s.instances.Get()) == 0 && len(s.instanceHistory.Get()) == 0
+	})
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		if isEmpty.Get() {
+			return core.Scroll{
+				Style: ui.FillRest,
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Padding: core.All(workspaceui.SpaceXL)},
+						Children: []core.Node{
+							workspaceui.EmptyState{
+								Icon:  lucide.Layers,
+								Title: s.t("当前无运行中实例"),
+								Hint:  s.t("可直接将 APK / .apks / .xapk / splits 目录拖入窗口启动，或在「应用」页一键启动 / 多开。"),
+								Actions: []core.Node{
+									ui.Button{Text: s.t("导入 APK"), Icon: lucide.Play, Variant: ui.ButtonPrimary, OnPress: func() { s.openLaunchSheet("general") }},
+									ui.Button{Text: s.t("前往应用"), Icon: lucide.LayoutGrid, Variant: ui.ButtonSecondary, OnPress: func() { s.section.Set(navApps) }},
+									ui.Button{Text: s.t("刷新"), Icon: lucide.RefreshCw, Variant: ui.ButtonSecondary, OnPress: s.refresh},
+								},
 							},
 						},
 					},
 				},
+			}
+		}
+
+		masterPane := core.Dynamic(func(cx *core.Scope) core.Node {
+			return renderInstancesMasterCol(cx, s, colors)
+		})
+		detailPane := core.Dynamic(func(cx *core.Scope) core.Node {
+			_ = s.selectedPID.Get()
+			_ = s.selectedHistoryKey.Get()
+			return renderInstanceDetail(cx, s, colors)
+		})
+
+		return ui.ResizablePanelGroup{
+			Axis:        base.Horizontal,
+			HandleLabel: s.t("调整实例列表宽度"),
+			Panels: []base.ResizablePanel{
+				{
+					Size:     s.instanceListWidth.Get,
+					MinSize:  minInstanceListWidth,
+					MaxSize:  maxInstanceListWidth,
+					OnResize: s.setInstanceListWidth,
+					Children: []core.Node{masterPane},
+				},
+				{
+					MinSize:  320,
+					Children: []core.Node{detailPane},
+				},
 			},
 		}
-	}
+	})
+}
+
+func renderInstancesMasterCol(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
+	filtered := s.filteredInstances()
+	filteredHist := s.filteredHistory()
+	filterMode := s.instanceFilter.Get()
 
 	leftHeader := core.View{
 		Style: core.Style{
@@ -135,14 +169,7 @@ func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 		if trailingText == "" {
 			trailingText = fmt.Sprintf("PID %d", inst.PID)
 		}
-		slotOrDevice := inst.Device
-		if inst.Slot != "" {
-			slotOrDevice = inst.Slot
-		}
-		subtitle := fmt.Sprintf("PID %d", inst.PID)
-		if slotOrDevice != "" {
-			subtitle += " · " + slotOrDevice
-		}
+		subtitle := fmt.Sprintf("PID %d · %s", inst.PID, slotOrDefault(inst.Slot))
 		subTrailing := inst.Uptime
 		var subTrailingNode core.Node
 		if subTrailing != "" {
@@ -153,10 +180,18 @@ func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 				StyleFunc: ui.Colored(colors.Muted),
 			}
 		}
+		_ = s.apps.Get()
+		appEntry := apksim.AppEntry{Label: title}
+		if found := s.findAppEntry(inst.Package, inst.APK, inst.APKName); found != nil {
+			appEntry = *found
+		}
+		appIconNode := renderAppIcon(cx, appEntry, colors, 24)
 		row := ui.ListRow{
-			Icon:     statusIcon,
-			IconTint: statusColor(colors, inst.FirstFrame),
-			Title:    title,
+			Leading:      appIconNode,
+			LeadingWidth: 26,
+			SubtitleIcon: statusIcon,
+			IconTint:     statusColor(colors, inst.FirstFrame),
+			Title:        title,
 			Trailing: core.Text{
 				Content:   trailingText,
 				MaxLines:  1,
@@ -170,7 +205,8 @@ func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 			OnPress:          func() { s.selectInstancePID(inst.PID) },
 		}
 		rows = append(rows, ui.ContextMenu{
-			Trigger: row,
+			Trigger:      row,
+			OnOpenChange: s.trackMenuOpen,
 			Children: []core.Node{
 				ui.MenuItem{Text: s.t("查看概览"), Icon: lucide.Info, OnSelect: func() {
 					s.selectInstancePID(inst.PID)
@@ -283,22 +319,23 @@ func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 				if hNote != "" {
 					hTitle = hNote + " · " + hTitle
 				}
-				slotOrDevice := h.Device
-				if h.Slot != "" {
-					slotOrDevice = h.Slot
-				}
-				hSub := fmt.Sprintf("PID %d", h.PID)
-				if slotOrDevice != "" {
-					hSub += " · " + slotOrDevice
-				}
+				hSub := fmt.Sprintf("PID %d · %s", h.PID, slotOrDefault(h.Slot))
 				hTrailing := h.StoppedAt
 				if hTrailing == "" {
 					hTrailing = s.t("已停止")
 				}
+				_ = s.apps.Get()
+				hAppEntry := apksim.AppEntry{Label: hTitle}
+				if found := s.findAppEntry(h.Package, h.APK, h.APKName); found != nil {
+					hAppEntry = *found
+				}
+				hIconNode := renderAppIcon(cx, hAppEntry, colors, 24)
 				hRow := ui.ListRow{
-					Icon:     lucide.Clock,
-					IconTint: colors.Muted,
-					Title:    hTitle,
+					Leading:      hIconNode,
+					LeadingWidth: 26,
+					SubtitleIcon: lucide.Clock,
+					IconTint:     colors.Muted,
+					Title:        hTitle,
 					Trailing: core.Text{
 						Content:   s.t("已停止"),
 						MaxLines:  1,
@@ -317,7 +354,8 @@ func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 					OnPress:  func() { s.selectHistoryItem(h) },
 				}
 				rows = append(rows, ui.ContextMenu{
-					Trigger: hRow,
+					Trigger:      hRow,
+					OnOpenChange: s.trackMenuOpen,
 					Children: []core.Node{
 						ui.MenuItem{Text: s.t("按此参数重新启动"), Icon: lucide.Play, OnSelect: func() { s.relaunchHistoryItem(h) }},
 						ui.MenuItem{Text: s.t("编辑备注"), Icon: lucide.Pencil, OnSelect: func() { s.openNoteEditor(hNoteKey, hNoteLabel) }},
@@ -371,31 +409,13 @@ func renderInstancesView(cx *core.Scope, s *appState) core.Node {
 		},
 	}
 
-	detailCol := renderInstanceDetail(cx, s, colors)
-
-	return ui.ResizablePanelGroup{
-		Axis:        base.Horizontal,
-		HandleLabel: s.t("调整实例列表宽度"),
-		Panels: []base.ResizablePanel{
-			{
-				Size:     s.instanceListWidth.Get,
-				MinSize:  minInstanceListWidth,
-				MaxSize:  maxInstanceListWidth,
-				OnResize: s.setInstanceListWidth,
-				Children: []core.Node{masterCol},
-			},
-			{
-				MinSize:  320,
-				Children: []core.Node{detailCol},
-			},
-		},
-	}
+	return masterCol
 }
 
 func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
-	inst := s.selectedInstance()
+	inst := s.selectedInstanceUntracked()
 	if inst == nil {
-		if h := s.selectedHistory(); h != nil {
+		if h := s.selectedHistoryUntracked(); h != nil {
 			return renderHistoryInstanceDetail(cx, s, colors, *h)
 		}
 		return core.View{
@@ -416,9 +436,7 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 		badgeVar = ui.BadgeSuccess
 	}
 	subtitle := fmt.Sprintf("PID %d · %s", it.PID, it.Device)
-	if it.Slot != "" {
-		subtitle += s.t(" · 槽 ") + it.Slot
-	}
+	subtitle += s.t(" · 槽 ") + slotOrDefault(it.Slot)
 	if it.AdbSerial != "" {
 		subtitle += " · " + it.AdbSerial
 	}
@@ -823,6 +841,8 @@ func renderHistoryInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors, 
 			},
 		}
 	}
+	hNoteKey := instanceNoteKey(h.Package, h.APKName, h.Slot)
+	hNote := s.getInstanceNote(h.Package, h.APKName, h.Slot)
 	return core.Scroll{
 		Style: ui.FillRest,
 		Children: []core.Node{
@@ -836,6 +856,9 @@ func renderHistoryInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors, 
 							ui.Badge{Text: s.t("已停止"), Variant: ui.BadgeNeutral},
 							core.View{Style: core.Style{FlexGrow: 1}},
 							ui.Button{Text: s.t("按此参数重新启动"), Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: func() { s.relaunchHistoryItem(h) }},
+							ui.Button{Text: s.t("编辑备注"), Icon: lucide.Pencil, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() {
+								s.openNoteEditor(hNoteKey, fmt.Sprintf(s.t("%s · 槽 %s"), h.APKName, slotOrDefault(h.Slot)))
+							}},
 							ui.Button{Text: s.t("检查数据库"), Icon: lucide.Database, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() { s.openDatabaseForTarget(h.Package, h.Slot, h.APK, h.APKName) }},
 							ui.Button{Text: s.t("移除记录"), Icon: lucide.Trash, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() { s.removeHistoryItem(h.key()) }},
 						},
@@ -844,6 +867,7 @@ func renderHistoryInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors, 
 						Title: s.t("历史运行快照"),
 						Children: []core.Node{
 							row("PID", strconv.Itoa(h.PID)),
+							row(s.t("备注"), val(hNote)),
 							row(s.t("APK 文件"), val(h.APKName)),
 							row(s.t("应用包名"), val(h.Package)),
 							row(s.t("数据槽"), val(h.Slot)),

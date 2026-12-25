@@ -189,6 +189,65 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 		primaryAction = func() { s.launchNewAppInstance(app, "", false) }
 	}
 
+	var primaryControl core.Node
+	if app.RunningCount > 0 {
+		runningInsts := s.instancesForApp(app)
+		var dropdownItems []core.Node
+		if len(runningInsts) > 0 {
+			dropdownItems = append(dropdownItems, ui.MenuLabel{Text: s.t("运行中实例")})
+			for _, item := range runningInsts {
+				inst := item
+				instIcon := lucide.LoaderCircle
+				if inst.FirstFrame {
+					instIcon = lucide.CircleCheck
+				}
+				dropdownItems = append(dropdownItems, ui.MenuItem{
+					Text: fmt.Sprintf("PID %d · %s", inst.PID, slotOrDefault(inst.Slot)),
+					Icon: instIcon,
+					OnSelect: func() {
+						s.selectInstancePID(inst.PID)
+						s.instanceTab.Set("logs")
+						s.section.Set(navInstances)
+					},
+				})
+			}
+			dropdownItems = append(dropdownItems, ui.MenuSeparator{})
+		}
+		dropdownItems = append(dropdownItems,
+			ui.MenuItem{
+				Text:     s.t("新开实例"),
+				Icon:     lucide.CopyPlus,
+				OnSelect: func() { s.launchNewAppInstance(app, "", false) },
+			},
+			ui.MenuItem{
+				Text:     s.t("配置并新开…"),
+				Icon:     lucide.SlidersHorizontal,
+				OnSelect: func() { s.configureAppEntry(app) },
+			},
+		)
+		primaryControl = ui.Menu{
+			Label:        fmt.Sprintf(s.t("选择 %s 实例或新开"), app.Label),
+			OnOpenChange: s.trackMenuOpen,
+			Trigger: ui.Button{
+				Text:    fmt.Sprintf(s.t("实例 (%d) ▾"), app.RunningCount),
+				Icon:    lucide.Layers,
+				Size:    ui.SizeDefault,
+				Variant: ui.ButtonPrimary,
+				Style:   core.Style{MinWidth: core.Pt(118)},
+			},
+			Children: dropdownItems,
+		}
+	} else {
+		primaryControl = ui.Button{
+			Text:    primaryText,
+			Icon:    primaryIcon,
+			Size:    ui.SizeDefault,
+			Variant: ui.ButtonPrimary,
+			Style:   core.Style{MinWidth: core.Pt(92)},
+			OnPress: primaryAction,
+		}
+	}
+
 	card := core.View{
 		Role:    core.RoleButton,
 		Label:   app.Label + s.t(" 多开管理"),
@@ -227,13 +286,7 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 			core.View{
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS},
 				Children: []core.Node{
-					ui.Button{
-						Text:    primaryText,
-						Icon:    primaryIcon,
-						Size:    ui.SizeSmall,
-						Variant: ui.ButtonPrimary,
-						OnPress: primaryAction,
-					},
+					primaryControl,
 					core.View{Style: core.Style{FlexGrow: 1}},
 					ui.IconButton{
 						Label:   s.t("配置 ") + app.Label,
@@ -342,7 +395,8 @@ func renderAppCard(cx *core.Scope, s *appState, app apksim.AppEntry, colors ui.C
 	}
 
 	return ui.ContextMenu{
-		Trigger: card,
+		Trigger:      card,
+		OnOpenChange: s.trackMenuOpen,
 		Style: core.Style{
 			Width:    core.Pt(270),
 			FlexGrow: 1,
@@ -400,7 +454,7 @@ func renderAppInspector(cx *core.Scope, s *appState) core.Node {
 						foundCur = true
 					}
 				}
-				if !foundCur && cur != "" {
+				if !foundCur && cur != "" && apksim.IsValidSlotPrefix(cur) {
 					opts = append(opts, ui.Option[string]{
 						Value: cur,
 						Label: fmt.Sprintf(s.t("新建：%s"), cur),

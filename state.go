@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/dengwenyu/apksim-gui/internal/apksim"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/ui"
 )
@@ -131,6 +132,12 @@ type appState struct {
 	multiFresh      *core.Signal[bool]
 	slots        *sliceSignal[apksim.SlotInfo]
 	selectedSlot *core.Signal[string]
+	slotSearch   *core.Signal[string]
+	slotFilter   *core.Signal[string]
+
+	openMenuCount    int
+	pendingInstances []apksim.Instance
+	noticeSeq        uint64
 
 	// Database inspector (read-only sqlite3)
 	slotsTab      *core.Signal[string]
@@ -217,6 +224,10 @@ type appState struct {
 
 	// Logcat
 	logEntries      *sliceSignal[apksim.LogEntry]
+	logSelected     map[int]bool
+	logAnchor       int
+	logSelVer       *core.Signal[int]
+	lastModATime    time.Time
 	logFilter       *core.Signal[string]
 	logSourceFilter *core.Signal[string]
 	logLevelFilter  *core.Signal[string]
@@ -308,6 +319,7 @@ func newAppState(cx *core.Scope) *appState {
 	if raw, ok := cx.Storage().GetItem(instanceHistoryStorageKey); ok {
 		_ = json.Unmarshal([]byte(raw), &savedHistory)
 	}
+	savedHistory = dedupeHistory(savedHistory)
 
 	savedNotes := map[string]string{}
 	if raw, ok := cx.Storage().GetItem(instanceNotesStorageKey); ok {
@@ -375,6 +387,8 @@ func newAppState(cx *core.Scope) *appState {
 		multiFresh:      core.NewSignal(cx, false),
 		slots:         newSliceSignal(cx, []apksim.SlotInfo{}),
 		selectedSlot:  core.NewSignal(cx, ""),
+		slotSearch:    core.NewSignal(cx, ""),
+		slotFilter:    core.NewSignal(cx, "all"),
 		slotsTab:      core.NewSignal(cx, "db"),
 		databases:     newSliceSignal(cx, []apksim.DatabaseInfo{}),
 		dbSearch:      core.NewSignal(cx, ""),
@@ -447,6 +461,9 @@ func newAppState(cx *core.Scope) *appState {
 		adbShellCmd:      core.NewSignal(cx, "getprop ro.build.version.release"),
 		adbOutput:        core.NewSignal(cx, ""),
 		logEntries:      newSliceSignal(cx, []apksim.LogEntry{}),
+		logSelected:     map[int]bool{},
+		logAnchor:       -1,
+		logSelVer:       core.NewSignal(cx, 0),
 		logFilter:       core.NewSignal(cx, ""),
 		logSourceFilter: core.NewSignal(cx, "all"),
 		logLevelFilter:  core.NewSignal(cx, "all"),
@@ -630,10 +647,41 @@ func (s *appState) deleteInstanceNote(key string) {
 }
 
 func (s *appState) showNotice(kind ui.ToastType, title, detail string) {
+	s.noticeSeq++
+	seq := s.noticeSeq
 	s.notice.Set(&noticeMsg{Kind: kind, Title: title, Detail: detail})
+	delay := 2800 * time.Millisecond
+	if kind == ui.ToastWarning || kind == ui.ToastError {
+		delay = 5 * time.Second
+	}
+	time.AfterFunc(delay, func() {
+		s.cx.Post(func() {
+			if s.noticeSeq == seq {
+				s.notice.Set(nil)
+			}
+		})
+	})
+}
+
+func dedupeHistory(list []historyInstance) []historyInstance {
+	if len(list) <= 1 {
+		return list
+	}
+	seen := make(map[string]bool, len(list))
+	out := make([]historyInstance, 0, len(list))
+	for _, h := range list {
+		k := instanceNoteKey(h.Package, h.APKName, h.Slot)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, h)
+	}
+	return out
 }
 
 func (s *appState) persistHistory(list []historyInstance) {
+	list = dedupeHistory(list)
 	if len(list) > maxInstanceHistory {
 		list = list[:maxInstanceHistory]
 	}
@@ -701,6 +749,20 @@ func (s *appState) selectedHistory() *historyInstance {
 		return nil
 	}
 	for _, h := range s.instanceHistory.Get() {
+		if h.key() == key {
+			c := h
+			return &c
+		}
+	}
+	return nil
+}
+
+func (s *appState) selectedHistoryUntracked() *historyInstance {
+	key := s.selectedHistoryKey.GetUntracked()
+	if key == "" {
+		return nil
+	}
+	for _, h := range s.instanceHistory.GetUntracked() {
 		if h.key() == key {
 			c := h
 			return &c
@@ -780,18 +842,6 @@ func (s *appState) quickSavePreset() {
 	next, saved := apksim.UpsertPreset(s.presets.GetUntracked(), name, opts, time.Now())
 	s.persistPresets(next)
 	s.showNotice(ui.ToastSuccess, s.t("已保存启动配置"), saved.Name)
-}
-
-func (s *appState) saveCurrentAsPreset() {
-	opts := s.currentLaunchOptions()
-	if strings.TrimSpace(opts.APK) == "" {
-		s.showNotice(ui.ToastWarning, s.t("缺少 APK 路径"), s.t("请先填写 APK / splits 目录路径再保存预设。"))
-		return
-	}
-	next, saved := apksim.UpsertPreset(s.presets.GetUntracked(), s.presetName.GetUntracked(), opts, time.Now())
-	s.persistPresets(next)
-	s.presetName.Set("")
-	s.showNotice(ui.ToastSuccess, s.t("已保存启动预设"), saved.Name)
 }
 
 func (s *appState) applyPreset(p apksim.LaunchPreset) {
@@ -933,6 +983,50 @@ func (s *appState) handleFileDrop(uris []string) {
 	s.runCompat()
 }
 
+func (s *appState) trackMenuOpen(open bool, _ base.Reason) {
+	if open {
+		s.openMenuCount++
+		return
+	}
+	if s.openMenuCount > 0 {
+		s.openMenuCount--
+	}
+	if s.openMenuCount == 0 && s.pendingInstances != nil {
+		insts := s.pendingInstances
+		s.pendingInstances = nil
+		s.applyAutoRefreshedInstances(insts)
+	}
+}
+
+func (s *appState) applyAutoRefreshedInstances(insts []apksim.Instance) {
+	s.recordStoppedInstances(insts)
+	prev := s.instances.GetUntracked()
+	if instancesSignature(prev) == instancesSignature(insts) {
+		return
+	}
+	structChanged := instancesStructureSignature(prev) != instancesStructureSignature(insts)
+	s.instances.Set(insts)
+	if structChanged {
+		s.refreshAppsFrom(insts, s.slots.GetUntracked())
+	}
+	if sel := s.selectedPID.GetUntracked(); sel != 0 {
+		found := false
+		for _, it := range insts {
+			if it.PID == sel {
+				found = true
+				break
+			}
+		}
+		if !found {
+			s.selectedPID.Set(0)
+		}
+	}
+	if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 && s.selectedHistoryKey.GetUntracked() == "" {
+		s.selectedPID.Set(insts[0].PID)
+	}
+	s.ensureLogcatForSelected()
+}
+
 func (s *appState) autoRefreshInstances(ctx context.Context) {
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
@@ -947,29 +1041,11 @@ func (s *appState) autoRefreshInstances(ctx context.Context) {
 				insts[i].Managed = managed[insts[i].PID]
 			}
 			s.cx.Post(func() {
-				s.recordStoppedInstances(insts)
-				prev := s.instances.GetUntracked()
-				if instancesSignature(prev) == instancesSignature(insts) {
+				if s.openMenuCount > 0 {
+					s.pendingInstances = insts
 					return
 				}
-				s.instances.Set(insts)
-				s.refreshAppsFrom(insts, s.slots.GetUntracked())
-				if sel := s.selectedPID.GetUntracked(); sel != 0 {
-					found := false
-					for _, it := range insts {
-						if it.PID == sel {
-							found = true
-							break
-						}
-					}
-					if !found {
-						s.selectedPID.Set(0)
-					}
-				}
-				if s.selectedPID.GetUntracked() == 0 && len(insts) > 0 && s.selectedHistoryKey.GetUntracked() == "" {
-					s.selectedPID.Set(insts[0].PID)
-				}
-				s.ensureLogcatForSelected()
+				s.applyAutoRefreshedInstances(insts)
 			})
 		}
 	}
@@ -979,6 +1055,14 @@ func instancesSignature(list []apksim.Instance) string {
 	var b strings.Builder
 	for _, it := range list {
 		fmt.Fprintf(&b, "%d:%s:%t:%d:%d:%s:%t:%.1f:%.0f|", it.PID, it.Status, it.FirstFrame, it.AdbPort, it.ControlPort, it.Uptime, it.HasMetrics, it.CPUPercent, it.MemoryMiB)
+	}
+	return b.String()
+}
+
+func instancesStructureSignature(list []apksim.Instance) string {
+	var b strings.Builder
+	for _, it := range list {
+		fmt.Fprintf(&b, "%d:%s:%s:%s:%s:%t:%d:%d|", it.PID, it.Package, it.APKName, it.Slot, it.Status, it.FirstFrame, it.AdbPort, it.ControlPort)
 	}
 	return b.String()
 }
@@ -1247,9 +1331,47 @@ func (s *appState) launchAppEntry(app apksim.AppEntry) {
 	s.launchWithConfirm(opts)
 }
 
+func (s *appState) findAppEntry(pkg, apkPath, apkName string) *apksim.AppEntry {
+	apps := s.apps.GetUntracked()
+	for i := range apps {
+		a := &apps[i]
+		if apkPath != "" && a.APKPath == apkPath {
+			return a
+		}
+	}
+	if pkg != "" {
+		for i := range apps {
+			a := &apps[i]
+			if a.Package != "" && a.Package == pkg {
+				return a
+			}
+		}
+	}
+	if apkName != "" {
+		for i := range apps {
+			a := &apps[i]
+			if filepath.Base(a.APKPath) == apkName {
+				return a
+			}
+		}
+	}
+	return nil
+}
+
 func (s *appState) selectedInstance() *apksim.Instance {
 	pid := s.selectedPID.Get()
 	for _, it := range s.instances.Get() {
+		if it.PID == pid {
+			c := it
+			return &c
+		}
+	}
+	return nil
+}
+
+func (s *appState) selectedInstanceUntracked() *apksim.Instance {
+	pid := s.selectedPID.GetUntracked()
+	for _, it := range s.instances.GetUntracked() {
 		if it.PID == pid {
 			c := it
 			return &c
@@ -1331,7 +1453,6 @@ func (s *appState) runCompat() {
 			}
 			s.compatReport.Set(report)
 			s.updatePipeline(0, stepDone, fmt.Sprintf("%s · min API %d / target %d", report.Package, report.MinSDK, report.TargetSDK), "")
-			s.showNotice(ui.ToastSuccess, s.t("compat 预检完成"), fmt.Sprintf(s.t("检测到 %d 个 finding（likely blocker 仅为静态预测）"), len(report.Findings)))
 		})
 	}()
 }
@@ -1402,11 +1523,6 @@ func (s *appState) startOne(opts apksim.LaunchOptions) {
 	s.launchSheetOpen.Set(false)
 	s.setSection(navInstances)
 	s.setInstanceTab("logs")
-	hint := fmt.Sprintf(s.t("PID %d，已自动注入 TMPDIR=/tmp"), mp.PID)
-	if opts.WindowMode == "" || opts.WindowMode == "canvas" {
-		hint += s.t(" · 请在 macOS 菜单栏 stack 图标点 Show 查看画面，或前往「流媒体服务」开启在线预览")
-	}
-	s.showNotice(ui.ToastSuccess, s.t("已启动实例"), hint)
 
 	go s.pollStartup(mp.PID)
 }
@@ -1591,6 +1707,7 @@ func (s *appState) ensureLogcatForSelected() {
 }
 
 func (s *appState) startLogcatFor(inst apksim.Instance) {
+	s.clearLogSelection()
 	if inst.AdbSerial == "" {
 		return
 	}
@@ -1612,6 +1729,109 @@ func (s *appState) startLogcatFor(inst apksim.Instance) {
 			}
 		})
 	}()
+}
+
+func (s *appState) clearLogSelection() {
+	if len(s.logSelected) == 0 && s.logAnchor == -1 {
+		return
+	}
+	s.logSelected = map[int]bool{}
+	s.logAnchor = -1
+	s.logSelVer.Set(s.logSelVer.GetUntracked() + 1)
+}
+
+func (s *appState) toggleLogRowSelection(idx int, mods core.Modifiers) {
+	if s.logSelected == nil {
+		s.logSelected = map[int]bool{}
+	}
+	if mods.Shift && s.logAnchor >= 0 {
+		lo, hi := s.logAnchor, idx
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		if !(mods.Control || mods.Platform) {
+			s.logSelected = map[int]bool{}
+		}
+		for i := lo; i <= hi; i++ {
+			s.logSelected[i] = true
+		}
+	} else if mods.Control || mods.Platform {
+		if s.logSelected[idx] {
+			delete(s.logSelected, idx)
+		} else {
+			s.logSelected[idx] = true
+		}
+		s.logAnchor = idx
+	} else {
+		if len(s.logSelected) == 1 && s.logSelected[idx] {
+			s.logSelected = map[int]bool{}
+			s.logAnchor = -1
+		} else {
+			s.logSelected = map[int]bool{idx: true}
+			s.logAnchor = idx
+		}
+	}
+	s.logSelVer.Set(s.logSelVer.GetUntracked() + 1)
+}
+
+func (s *appState) isLogRowSelected(idx int) bool {
+	_ = s.logSelVer.Get()
+	return s.logSelected[idx]
+}
+
+func (s *appState) logSelectedCount() int {
+	_ = s.logSelVer.Get()
+	return len(s.logSelected)
+}
+
+func (s *appState) filteredLogCountUntracked() int {
+	filter := strings.ToLower(strings.TrimSpace(s.logFilter.GetUntracked()))
+	srcFilter := s.logSourceFilter.GetUntracked()
+	lvFilter := s.logLevelFilter.GetUntracked()
+	raw := s.logEntries.GetUntracked()
+	n := 0
+	for _, e := range raw {
+		if srcFilter != "all" && e.Source != srcFilter {
+			continue
+		}
+		if lvFilter != "all" && e.Level != lvFilter {
+			continue
+		}
+		if filter != "" && !strings.Contains(strings.ToLower(e.Raw), filter) {
+			continue
+		}
+		n++
+	}
+	return n
+}
+
+func (s *appState) selectAllLogs() {
+	n := s.filteredLogCountUntracked()
+	if n == 0 {
+		return
+	}
+	next := make(map[int]bool, n)
+	for i := 0; i < n; i++ {
+		next[i] = true
+	}
+	s.logSelected = next
+	s.logAnchor = 0
+	s.logSelVer.Set(s.logSelVer.GetUntracked() + 1)
+}
+
+func (s *appState) handleLogModA() {
+	sec, _ := s.sectionOn.Load().(string)
+	tab, _ := s.instanceTabOn.Load().(string)
+	if sec != navInstances || tab != "logs" {
+		return
+	}
+	now := time.Now()
+	if !s.lastModATime.IsZero() && now.Sub(s.lastModATime) <= 650*time.Millisecond {
+		s.lastModATime = time.Time{}
+		s.selectAllLogs()
+		return
+	}
+	s.lastModATime = now
 }
 
 func (s *appState) toggleLogcat() {
