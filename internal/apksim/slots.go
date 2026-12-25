@@ -62,6 +62,7 @@ type SlotInfo struct {
 	Path           string
 	DeviceDir      string
 	InUse          bool
+	LockPID        int
 	Files          []string
 	PreferencesPBs []string
 }
@@ -94,12 +95,14 @@ func ListSlots(env EnvInfo) []SlotInfo {
 				deviceDir = ""
 			}
 			files, pbs := listSlotContents(slotPath)
+			inUse, owner := slotLockState(slotPath)
 			out = append(out, SlotInfo{
 				Package:        pkgEntry.Name(),
 				Name:           name,
 				Path:           slotPath,
 				DeviceDir:      deviceDir,
-				InUse:          IsSlotLocked(slotPath),
+				InUse:          inUse,
+				LockPID:        owner,
 				Files:          files,
 				PreferencesPBs: pbs,
 			})
@@ -113,6 +116,19 @@ func ListSlots(env EnvInfo) []SlotInfo {
 		return out[i].Name < out[j].Name
 	})
 	return out
+}
+
+func IsSlotLocked(slotPath string) bool {
+	locked, _ := slotLockState(slotPath)
+	return locked
+}
+
+func (slot SlotInfo) HeldBy(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	_, owner := slotLockState(slot.Path)
+	return owner == pid
 }
 
 func DeleteSlot(slot SlotInfo) error {

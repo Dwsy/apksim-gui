@@ -57,6 +57,7 @@ type confirmAction struct {
 
 type dbSelectedCell struct {
 	RowIndex int
+	ColumnIndex int
 	Column   string
 	Value    string
 	IsNull   bool
@@ -132,8 +133,9 @@ type appState struct {
 	multiFresh      *core.Signal[bool]
 	slots        *sliceSignal[apksim.SlotInfo]
 	selectedSlot *core.Signal[string]
-	slotSearch   *core.Signal[string]
-	slotFilter   *core.Signal[string]
+	slotSearch      *core.Signal[string]
+	slotFilter      *core.Signal[string]
+	selectedSlotPkg *core.Signal[string]
 
 	openMenuCount    int
 	pendingInstances []apksim.Instance
@@ -149,6 +151,10 @@ type appState struct {
 	dbSQL         *core.Signal[string]
 	dbResult      *core.Signal[*apksim.DBQueryResult]
 	dbError       *core.Signal[string]
+	dbReading     *core.Signal[bool]
+	dbContext     context.Context
+	cancelDB      context.CancelFunc
+	cancelQuery   context.CancelFunc
 	dbSelectedCell *core.Signal[*dbSelectedCell]
 	dbColWidths    map[string]core.Points
 	dbColWidthsVer *core.Signal[int]
@@ -387,8 +393,9 @@ func newAppState(cx *core.Scope) *appState {
 		multiFresh:      core.NewSignal(cx, false),
 		slots:         newSliceSignal(cx, []apksim.SlotInfo{}),
 		selectedSlot:  core.NewSignal(cx, ""),
-		slotSearch:    core.NewSignal(cx, ""),
-		slotFilter:    core.NewSignal(cx, "all"),
+		slotSearch:      core.NewSignal(cx, ""),
+		slotFilter:      core.NewSignal(cx, "all"),
+		selectedSlotPkg: core.NewSignal(cx, ""),
 		slotsTab:      core.NewSignal(cx, "db"),
 		databases:     newSliceSignal(cx, []apksim.DatabaseInfo{}),
 		dbSearch:      core.NewSignal(cx, ""),
@@ -398,6 +405,7 @@ func newAppState(cx *core.Scope) *appState {
 		dbSQL:         core.NewSignal(cx, ""),
 		dbResult:      core.NewSignal[*apksim.DBQueryResult](cx, nil),
 		dbError:       core.NewSignal(cx, ""),
+		dbReading:     core.NewSignal(cx, false),
 		dbSelectedCell: core.NewSignal[*dbSelectedCell](cx, nil),
 		dbColWidths:    map[string]core.Points{},
 		dbColWidthsVer: core.NewSignal(cx, 0),
@@ -481,6 +489,9 @@ func newAppState(cx *core.Scope) *appState {
 	pollCtx, pollCancel := context.WithCancel(context.Background())
 	cx.Cleanup(func() {
 		pollCancel()
+		if s.cancelDB != nil {
+			s.cancelDB()
+		}
 		s.stopLogcat()
 		s.serve.Stop()
 		s.procs.ShutdownAll()
@@ -1091,14 +1102,8 @@ func (s *appState) refresh() {
 					}
 				}
 				if !found {
-					s.selectedDB.Set("")
-					s.dbTables.Set(nil)
-					s.selectedTable.Set("")
-					s.dbResult.Set(nil)
+					s.selectDatabase("")
 				}
-			}
-			if s.selectedDB.GetUntracked() == "" && len(dbs) > 0 {
-				s.selectDatabase(dbs[0].Path)
 			}
 			s.refreshAppsFrom(insts, slots)
 			if sel := s.selectedPID.GetUntracked(); sel != 0 {
@@ -1981,28 +1986,39 @@ func (s *appState) openServeURL() {
 	}
 }
 
-func (s *appState) selectDatabase(dbPath string) {
-	s.selectedDB.Set(dbPath)
+func (s *appState) selectDatabase(path string) {
+	if s.cancelDB != nil {
+		s.cancelDB()
+	}
+	s.dbContext, s.cancelDB, s.cancelQuery = nil, nil, nil
+	s.selectedDB.Set(path)
 	s.dbTables.Set(nil)
 	s.selectedTable.Set("")
+	s.dbSQL.Set("")
 	s.dbResult.Set(nil)
 	s.dbError.Set("")
+	s.dbReading.Set(false)
 	s.dbSelectedCell.Set(nil)
-	if strings.TrimSpace(dbPath) == "" {
+	if path == "" {
 		return
 	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s.dbContext, s.cancelDB = ctx, cancel
 	go func() {
-		tables, err := apksim.ListTables(dbPath)
+		tables, err := apksim.ListTables(ctx, path)
 		s.cx.Post(func() {
-			if s.selectedDB.GetUntracked() != dbPath {
+			if ctx.Err() != nil {
 				return
 			}
 			if err != nil {
-				s.dbError.Set(err.Error())
+				if s.cancelQuery == nil {
+					s.dbError.Set(err.Error())
+				}
 				return
 			}
 			s.dbTables.Set(tables)
-			if len(tables) > 0 {
+			if len(tables) > 0 && s.cancelQuery == nil && s.dbSQL.GetUntracked() == "" {
 				s.selectDBTable(tables[0])
 			}
 		})
@@ -2015,134 +2031,110 @@ func (s *appState) resolveInstancePackage(pkg, apkPath, apkName string) string {
 	}
 	apkPath = strings.TrimSpace(apkPath)
 	apkName = strings.TrimSpace(apkName)
-	if apkName == "" && apkPath != "" {
-		apkName = filepath.Base(apkPath)
-	}
-	if apps := s.apps.GetUntracked(); len(apps) > 0 {
-		for _, a := range apps {
-			if apkPath != "" && a.APKPath == apkPath && strings.TrimSpace(a.Package) != "" {
-				return strings.TrimSpace(a.Package)
-			}
-		}
-		if apkName != "" {
-			for _, a := range apps {
-				if strings.EqualFold(filepath.Base(a.APKPath), apkName) && strings.TrimSpace(a.Package) != "" {
-					return strings.TrimSpace(a.Package)
-				}
-			}
-		}
-	}
-	var uniquePkg string
-	for _, sl := range s.slots.GetUntracked() {
-		if !sl.InUse || strings.TrimSpace(sl.Package) == "" {
+	var matched string
+	for _, app := range s.apps.GetUntracked() {
+		if app.Package == "" {
 			continue
 		}
-		p := strings.TrimSpace(sl.Package)
-		if uniquePkg == "" {
-			uniquePkg = p
-		} else if uniquePkg != p {
+		if apkPath != "" {
+			if app.APKPath != apkPath {
+				continue
+			}
+		} else if apkName == "" || !strings.EqualFold(filepath.Base(app.APKPath), apkName) {
+			continue
+		}
+		if matched != "" && matched != app.Package {
 			return ""
 		}
+		matched = app.Package
 	}
-	return uniquePkg
+	return matched
 }
 
 func (s *appState) openDatabaseForPackage(pkg, slot string) {
-	s.openDatabaseForTarget(pkg, slot, "", "")
+	s.showTargetDatabase(strings.TrimSpace(pkg), strings.TrimSpace(slot), "", slot == "")
+}
+
+func (s *appState) openDatabaseForInstance(inst apksim.Instance) {
+	pkg := s.resolveInstancePackage(inst.Package, inst.APK, inst.APKName)
+	slot := inst.Slot
+	if slot == "" {
+		var match *apksim.SlotInfo
+		for _, candidate := range s.slots.GetUntracked() {
+			if pkg != "" && candidate.Package != pkg {
+				continue
+			}
+			if !candidate.HeldBy(inst.PID) {
+				continue
+			}
+			if match != nil {
+				match = nil
+				break
+			}
+			match = &candidate
+		}
+		if match != nil {
+			pkg, slot = match.Package, match.Name
+		}
+	}
+	s.showTargetDatabase(pkg, slot, inst.APKName, false)
 }
 
 func (s *appState) openDatabaseForTarget(pkg, slot, apkPath, apkName string) {
-	pkg = s.resolveInstancePackage(pkg, apkPath, apkName)
-	slot = strings.TrimSpace(slot)
-	dbs := s.databases.GetUntracked()
+	s.showTargetDatabase(s.resolveInstancePackage(pkg, apkPath, apkName), strings.TrimSpace(slot), apkName, false)
+}
 
-	var matched *apksim.DatabaseInfo
+func (s *appState) showTargetDatabase(pkg, slot, apkName string, appWide bool) {
+	path := ""
 	if pkg != "" {
-		if slot != "" {
-			for i := range dbs {
-				if dbs[i].Package == pkg && dbs[i].Slot == slot {
-					matched = &dbs[i]
-					break
-				}
+		for _, db := range s.databases.GetUntracked() {
+			if db.Package != pkg {
+				continue
 			}
-			if matched == nil {
-				wantPrefix := apksim.SlotPrefix(slot)
-				if wantPrefix != "" {
-					for i := range dbs {
-						if dbs[i].Package == pkg && apksim.SlotPrefix(dbs[i].Slot) == wantPrefix {
-							matched = &dbs[i]
-							break
-						}
-					}
-				}
+			if db.Slot == slot || (appWide && db.Slot == "default") {
+				path = db.Path
+				break
 			}
-		} else {
-			for i := range dbs {
-				if dbs[i].Package == pkg && dbs[i].Slot == "default" {
-					matched = &dbs[i]
-					break
-				}
-			}
-		}
-		if matched == nil {
-			for i := range dbs {
-				if dbs[i].Package == pkg {
-					matched = &dbs[i]
-					break
-				}
+			if appWide && path == "" {
+				path = db.Path
 			}
 		}
 	}
-
 	s.dbSearch.Set("")
-	if matched != nil {
-		s.selectDatabase(matched.Path)
-	} else {
-		s.selectDatabase("")
+	s.selectDatabase(path)
+	if path == "" {
+		s.dbSearch.Set(pkg)
 		target := pkg
 		if target == "" {
 			target = strings.TrimSpace(apkName)
 		}
 		if target == "" {
 			target = s.t("当前应用")
-		} else if slot != "" {
+		}
+		if slot != "" {
 			target += " / " + slot
 		}
 		s.showNotice(ui.ToastInfo, s.t("未找到对应数据库"), target)
 	}
 	s.slotsTab.Set("db")
-	s.section.Set(navSlots)
+	s.setSection(navSlots)
 }
 
 func (s *appState) selectDBTable(table string) {
-	dbPath := s.selectedDB.GetUntracked()
-	if dbPath == "" || strings.TrimSpace(table) == "" {
+	path := s.selectedDB.GetUntracked()
+	if path == "" || strings.TrimSpace(table) == "" {
 		return
 	}
 	s.selectedTable.Set(table)
 	s.dbSQL.Set(fmt.Sprintf(`SELECT * FROM "%s" LIMIT 50;`, strings.ReplaceAll(table, `"`, `""`)))
-	s.dbError.Set("")
-	s.dbSelectedCell.Set(nil)
-	go func() {
-		res, err := apksim.QueryTableRows(dbPath, table, 50)
-		s.cx.Post(func() {
-			if s.selectedDB.GetUntracked() != dbPath || s.selectedTable.GetUntracked() != table {
-				return
-			}
-			if err != nil {
-				s.dbError.Set(err.Error())
-				s.dbResult.Set(nil)
-				return
-			}
-			s.dbResult.Set(res)
-		})
-	}()
+	s.readDBResult(func(ctx context.Context) (*apksim.DBQueryResult, error) {
+		return apksim.QueryTableRows(ctx, path, table, 50)
+	})
 }
 
 func (s *appState) runDBSQL() {
-	dbPath := s.selectedDB.GetUntracked()
-	query := strings.TrimSpace(s.dbSQL.GetUntracked())
-	if dbPath == "" {
+	path, query := s.selectedDB.GetUntracked(), strings.TrimSpace(s.dbSQL.GetUntracked())
+	if path == "" {
 		s.showNotice(ui.ToastWarning, s.t("未选择数据库"), s.t("请先选择一个 SQLite 数据库文件。"))
 		return
 	}
@@ -2150,14 +2142,31 @@ func (s *appState) runDBSQL() {
 		s.showNotice(ui.ToastWarning, s.t("SQL 为空"), s.t("请输入只读 SELECT 查询。"))
 		return
 	}
-	s.dbError.Set("")
+	s.selectedTable.Set("")
+	s.readDBResult(func(ctx context.Context) (*apksim.DBQueryResult, error) {
+		return apksim.RunReadOnlySQL(ctx, path, query)
+	})
+}
+
+func (s *appState) readDBResult(read func(context.Context) (*apksim.DBQueryResult, error)) {
+	if s.cancelQuery != nil {
+		s.cancelQuery()
+	}
+	ctx, cancel := context.WithCancel(s.dbContext)
+	s.cancelQuery = cancel
 	s.dbSelectedCell.Set(nil)
+	s.dbResult.Set(nil)
+	s.dbError.Set("")
+	s.dbReading.Set(true)
 	go func() {
-		res, err := apksim.RunReadOnlySQL(dbPath, query)
+		res, err := read(ctx)
 		s.cx.Post(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			s.dbReading.Set(false)
 			if err != nil {
-				s.dbError.Set(err.Error())
-				s.dbResult.Set(nil)
+				s.dbError.Set(s.t(err.Error()))
 				return
 			}
 			s.dbResult.Set(res)

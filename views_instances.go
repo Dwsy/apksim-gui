@@ -255,7 +255,7 @@ func renderInstancesMasterCol(cx *core.Scope, s *appState, colors ui.Colors) cor
 					s.sendControlCommand("ping")
 				}},
 				ui.MenuItem{Text: s.t("检查数据库"), Icon: lucide.Database, OnSelect: func() {
-					s.openDatabaseForTarget(inst.Package, inst.Slot, inst.APK, inst.APKName)
+					s.openDatabaseForInstance(inst)
 				}},
 				ui.MenuItem{Text: s.t("新开分身 / 调整参数"), Icon: lucide.Plus, OnSelect: func() {
 					s.resetLaunchForm()
@@ -808,7 +808,7 @@ func renderInstanceOverview(cx *core.Scope, s *appState, it apksim.Instance) cor
 						s.openLaunchSheet("advanced")
 					}},
 					ui.Button{Text: s.t("检查数据库"), Icon: lucide.Database, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() {
-						s.openDatabaseForTarget(it.Package, it.Slot, it.APK, it.APKName)
+						s.openDatabaseForInstance(it)
 					}},
 					ui.Button{Text: s.t("控制口 ping"), Icon: lucide.Activity, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() {
 						s.instanceTab.Set("control")

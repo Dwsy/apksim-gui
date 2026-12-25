@@ -34,15 +34,7 @@ func renderSlotsView(cx *core.Scope, s *appState) core.Node {
 
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
 		if s.slotsTab.Get() == "slots" {
-			return core.Scroll{
-				Style: ui.FillRest,
-				Children: []core.Node{
-					core.View{
-						Style:    core.Style{Padding: core.All(workspaceui.SpaceL), Gap: workspaceui.SpaceM},
-						Children: []core.Node{renderSlotsList(cx, s, colors)},
-					},
-				},
-			}
+			return renderSlotsList(cx, s, colors)
 		}
 		return renderDatabaseInspector(cx, s, colors)
 	})
@@ -87,10 +79,20 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 	}
 
 	if len(slots) == 0 {
-		return workspaceui.EmptyState{
-			Icon:  lucide.Database,
-			Title: s.t("暂无数据槽"),
-			Hint:  s.t("启动 APK 后，apksim 会自动为每个实例创建独立的本地数据目录（互不串号）。"),
+		return core.Scroll{
+			Style: ui.FillRest,
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Padding: core.All(workspaceui.SpaceXL)},
+					Children: []core.Node{
+						workspaceui.EmptyState{
+							Icon:  lucide.Database,
+							Title: s.t("暂无数据槽"),
+							Hint:  s.t("启动 APK 后，apksim 会自动为每个实例创建独立的本地数据目录（互不串号）。"),
+						},
+					},
+				},
+			},
 		}
 	}
 
@@ -104,136 +106,15 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 		totalPBs += len(sl.PreferencesPBs)
 	}
 
-	kpiCard := func(icon func() *core.SVG, tint func() core.Color, label, value string) core.Node {
-		return core.View{
-			Style: core.Style{
-				FlexGrow:     1,
-				MinWidth:     core.Pt(150),
-				Direction:    core.Row,
-				AlignItems:   core.AlignCenter,
-				Gap:          workspaceui.SpaceS,
-				Padding:      core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
-				CornerRadius: ui.RadiusCard,
-				BorderWidth:  1,
-			},
-			StyleFunc: func() core.Style {
-				return core.Style{Background: colors.Raised(), BorderColor: colors.Border()}
-			},
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{
-						Width:        core.Pt(32),
-						Height:       core.Pt(32),
-						CornerRadius: ui.RadiusControl,
-						AlignItems:   core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
-					},
-					StyleFunc: func() core.Style {
-						return core.Style{Background: colors.Surface()}
-					},
-					Children: []core.Node{ui.Icon(icon, 16, tint)},
-				},
-				core.View{
-					Style: core.Style{Gap: 2},
-					Children: []core.Node{
-						core.Text{Content: value, Style: ui.TypeHeading},
-						core.Text{Content: label, MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
-					},
-				},
-			},
-		}
-	}
-
-	inUseTint := colors.Muted
-	if inUseCount > 0 {
-		inUseTint = colors.Warn
-	}
-	kpiRow := core.View{
-		Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: workspaceui.SpaceS},
-		Children: []core.Node{
-			kpiCard(lucide.Folder, colors.Accent, s.t("数据槽总数"), fmt.Sprintf("%d", len(slots))),
-			kpiCard(lucide.Activity, inUseTint, s.t("运行占用"), fmt.Sprintf("%d", inUseCount)),
-			kpiCard(lucide.Database, colors.Accent, s.t("SQLite 库"), fmt.Sprintf("%d", totalDBs)),
-			kpiCard(lucide.File, colors.Muted, "DataStore", fmt.Sprintf("%d", totalPBs)),
-		},
-	}
-
-	q := strings.ToLower(strings.TrimSpace(s.slotSearch.Get()))
-	filterMode := s.slotFilter.Get()
-	toolbar := core.View{
-		Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS},
-		Children: []core.Node{
-			core.View{
-				Style: core.Style{
-					FlexGrow:     1,
-					MinWidth:     core.Pt(220),
-					Direction:    core.Row,
-					AlignItems:   core.AlignCenter,
-					Gap:          workspaceui.SpaceXS,
-					Height:       core.Pt(30),
-					Padding:      core.Symmetric(0, workspaceui.SpaceS),
-					CornerRadius: ui.RadiusControl,
-					BorderWidth:  1,
-				},
-				StyleFunc: func() core.Style {
-					return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder()}
-				},
-				Children: []core.Node{
-					ui.Icon(lucide.Search, 14, colors.Muted),
-					core.Input{
-						Label:       s.t("过滤数据槽"),
-						Placeholder: s.t("搜索包名、槽名或 DataStore..."),
-						Value:       s.slotSearch.Get,
-						OnChange:    s.slotSearch.Set,
-						Style:       core.Style{FlexGrow: 1, MinWidth: core.Pt(80), FontSize: 12},
-						StyleFunc:   func() core.Style { return core.Style{Color: colors.Text()} },
-					},
-				},
-			},
-			ui.Tabs[string]{
-				Variant:  ui.TabsSegmented,
-				Size:     ui.SizeSmall,
-				Label:    s.t("数据槽状态筛选"),
-				Value:    s.slotFilter.Get,
-				OnChange: s.slotFilter.Set,
-				Options: []ui.Option[string]{
-					{Value: "all", Label: fmt.Sprintf("%s (%d)", s.t("全部"), len(slots))},
-					{Value: "inuse", Label: fmt.Sprintf("%s (%d)", s.t("运行占用"), inUseCount)},
-					{Value: "idle", Label: fmt.Sprintf("%s (%d)", s.t("空闲"), len(slots)-inUseCount)},
-					{Value: "withdb", Label: s.t("含数据库")},
-				},
-			},
-		},
-	}
-
 	type pkgGroup struct {
 		Package string
 		InUse   int
+		DBs     int
+		PBs     int
 		Slots   []apksim.SlotInfo
 	}
 	groupMap := map[string]*pkgGroup{}
 	for _, sl := range slots {
-		dbCnt := dbCountBySlot[sl.Package+"/"+sl.Name]
-		switch filterMode {
-		case "inuse":
-			if !sl.InUse {
-				continue
-			}
-		case "idle":
-			if sl.InUse {
-				continue
-			}
-		case "withdb":
-			if dbCnt == 0 {
-				continue
-			}
-		}
-		if q != "" {
-			hay := strings.ToLower(sl.Package + " " + sl.Name + " " + strings.Join(sl.PreferencesPBs, " "))
-			if !strings.Contains(hay, q) {
-				continue
-			}
-		}
 		g, ok := groupMap[sl.Package]
 		if !ok {
 			g = &pkgGroup{Package: sl.Package}
@@ -242,6 +123,8 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 		if sl.InUse {
 			g.InUse++
 		}
+		g.DBs += dbCountBySlot[sl.Package+"/"+sl.Name]
+		g.PBs += len(sl.PreferencesPBs)
 		g.Slots = append(g.Slots, sl)
 	}
 
@@ -265,51 +148,199 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 		return groups[i].Package < groups[j].Package
 	})
 
-	var groupNodes []core.Node
-	if len(groups) == 0 {
-		groupNodes = append(groupNodes, workspaceui.EmptyState{
-			Icon:  lucide.Search,
-			Title: s.t("没有匹配的数据槽"),
-			Hint:  s.t("尝试清空搜索词或切换状态筛选。"),
-		})
-	} else {
-		for _, g := range groups {
-			pkgBadges := []core.Node{
-				ui.Badge{Text: fmt.Sprintf(s.t("%d 个槽"), len(g.Slots)), Variant: ui.BadgeNeutral},
+	q := strings.ToLower(strings.TrimSpace(s.slotSearch.Get()))
+	visibleGroups := make([]*pkgGroup, 0, len(groups))
+	for _, g := range groups {
+		if q != "" {
+			matched := strings.Contains(strings.ToLower(g.Package), q)
+			if !matched {
+				for _, sl := range g.Slots {
+					hay := strings.ToLower(sl.Name + " " + strings.Join(sl.PreferencesPBs, " "))
+					if strings.Contains(hay, q) {
+						matched = true
+						break
+					}
+				}
 			}
-			if g.InUse > 0 {
-				pkgBadges = append(pkgBadges, ui.Badge{Text: fmt.Sprintf(s.t("%d 运行中"), g.InUse), Variant: ui.BadgeWarn})
+			if !matched {
+				continue
 			}
+		}
+		visibleGroups = append(visibleGroups, g)
+	}
 
-			_ = s.apps.Get()
-			pkgApp := apksim.AppEntry{Label: g.Package}
-			if found := s.findAppEntry(g.Package, "", ""); found != nil {
-				pkgApp = *found
-			}
-			pkgIconNode := renderAppIcon(cx, pkgApp, colors, 22)
-			cardChildren := []core.Node{
-				core.View{
-					Style: core.Style{
-						Direction:  core.Row,
-						AlignItems: core.AlignCenter,
-						Gap:        workspaceui.SpaceS,
-						Padding:    core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
-					},
-					StyleFunc: func() core.Style {
-						return core.Style{Background: colors.Surface()}
-					},
-					Children: []core.Node{
-						pkgIconNode,
-						core.Text{Content: g.Package, MaxLines: 1, Selectable: core.SelectableOn, Style: ui.TypeBody.Merge(core.Style{FontWeight: ui.Semibold, FlexGrow: 1})},
-						core.View{
-							Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS},
-							Children: pkgBadges,
+	selectedPkg := s.selectedSlotPkg.Get()
+	var activeGroup *pkgGroup
+	for _, g := range visibleGroups {
+		if g.Package == selectedPkg {
+			activeGroup = g
+			break
+		}
+	}
+	if activeGroup == nil && len(visibleGroups) > 0 {
+		activeGroup = visibleGroups[0]
+		selectedPkg = activeGroup.Package
+	}
+
+	_ = s.apps.Get()
+	pkgRows := make([]core.Node, 0, len(visibleGroups))
+	for _, g := range visibleGroups {
+		grp := g
+		isSel := activeGroup != nil && grp.Package == activeGroup.Package
+		pkgApp := apksim.AppEntry{Label: grp.Package}
+		if found := s.findAppEntry(grp.Package, "", ""); found != nil {
+			pkgApp = *found
+		}
+		sub := fmt.Sprintf(s.t("%d 个槽"), len(grp.Slots))
+		if grp.DBs > 0 {
+			sub += fmt.Sprintf(s.t(" · %d 库"), grp.DBs)
+		}
+		var trailing core.Node
+		if grp.InUse > 0 {
+			trailing = ui.Badge{Text: fmt.Sprintf(s.t("%d 运行中"), grp.InUse), Variant: ui.BadgeWarn}
+		}
+		pkgRows = append(pkgRows, ui.ListRow{
+			Leading:      renderAppIcon(cx, pkgApp, colors, 24),
+			LeadingWidth: 26,
+			Title:        grp.Package,
+			Subtitle:     sub,
+			Trailing:     trailing,
+			Selected:     func() bool { return isSel },
+			Label:        grp.Package,
+			OnPress:      func() { s.selectedSlotPkg.Set(grp.Package) },
+		})
+	}
+	if len(pkgRows) == 0 {
+		pkgRows = append(pkgRows, core.View{
+			Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
+			Children: []core.Node{core.Text{Content: s.t("没有匹配的应用包"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
+		})
+	}
+
+	masterCol := core.View{
+		Style:     core.Style{Width: core.Pt(276), FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
+		StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, Padding: core.All(workspaceui.SpaceS)},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0)},
+						Children: []core.Node{
+							workspaceui.SearchField{
+								Placeholder: s.t("搜索包名、槽名或 DataStore..."),
+								Value:       s.slotSearch.Get,
+								OnChange:    s.slotSearch.Set,
+							},
 						},
 					},
+					ui.IconButton{
+						Label:   s.t("刷新数据槽"),
+						Icon:    lucide.RefreshCw,
+						OnPress: s.refresh,
+					},
 				},
-			}
+			},
+			hDivider(colors),
+			core.Scroll{
+				Style: ui.FillRest,
+				Children: []core.Node{
+					core.View{
+						Style:    core.Style{Padding: core.All(workspaceui.SpaceS), Gap: 2},
+						Children: pkgRows,
+					},
+				},
+			},
+			hDivider(colors),
+			core.View{
+				Style: core.Style{Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
+				Children: []core.Node{
+					core.Text{
+						Content:   fmt.Sprintf(s.t("共 %d 槽 · %d 运行中 · %d 库 · %d PB"), len(slots), inUseCount, totalDBs, totalPBs),
+						MaxLines:  1,
+						Style:     ui.TypeCaption,
+						StyleFunc: ui.Colored(colors.Muted),
+					},
+				},
+			},
+		},
+	}
 
-			for _, sl := range g.Slots {
+	var detailContent core.Node
+	if activeGroup == nil {
+		detailContent = core.View{
+			Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0), Padding: core.All(workspaceui.SpaceXL)},
+			Children: []core.Node{
+				workspaceui.EmptyState{
+					Icon:  lucide.Search,
+					Title: s.t("没有匹配的数据槽"),
+					Hint:  s.t("尝试清空搜索词或切换状态筛选。"),
+				},
+			},
+		}
+	} else {
+		filterMode := s.slotFilter.Get()
+		pkgApp := apksim.AppEntry{Label: activeGroup.Package}
+		if found := s.findAppEntry(activeGroup.Package, "", ""); found != nil {
+			pkgApp = *found
+		}
+		headerBadges := []core.Node{
+			ui.Badge{Text: fmt.Sprintf(s.t("%d 个槽"), len(activeGroup.Slots)), Variant: ui.BadgeNeutral},
+		}
+		if activeGroup.InUse > 0 {
+			headerBadges = append(headerBadges, ui.Badge{Text: fmt.Sprintf(s.t("%d 运行中"), activeGroup.InUse), Variant: ui.BadgeWarn})
+		}
+		if activeGroup.DBs > 0 {
+			headerBadges = append(headerBadges, ui.Badge{Text: fmt.Sprintf(s.t("%d SQLite 库"), activeGroup.DBs), Variant: ui.BadgeAccent})
+		}
+		if activeGroup.PBs > 0 {
+			headerBadges = append(headerBadges, ui.Badge{Text: fmt.Sprintf("DataStore %d", activeGroup.PBs), Variant: ui.BadgeNeutral})
+		}
+
+		var filteredSlots []apksim.SlotInfo
+		for _, sl := range activeGroup.Slots {
+			dbCnt := dbCountBySlot[sl.Package+"/"+sl.Name]
+			switch filterMode {
+			case "inuse":
+				if !sl.InUse {
+					continue
+				}
+			case "idle":
+				if sl.InUse {
+					continue
+				}
+			case "withdb":
+				if dbCnt == 0 {
+					continue
+				}
+			}
+			filteredSlots = append(filteredSlots, sl)
+		}
+
+		filterTabs := ui.Tabs[string]{
+			Variant:  ui.TabsSegmented,
+			Size:     ui.SizeSmall,
+			Label:    s.t("数据槽状态筛选"),
+			Value:    s.slotFilter.Get,
+			OnChange: s.slotFilter.Set,
+			Options: []ui.Option[string]{
+				{Value: "all", Label: fmt.Sprintf("%s (%d)", s.t("全部"), len(activeGroup.Slots))},
+				{Value: "inuse", Label: fmt.Sprintf("%s (%d)", s.t("运行占用"), activeGroup.InUse)},
+				{Value: "idle", Label: fmt.Sprintf("%s (%d)", s.t("空闲"), len(activeGroup.Slots)-activeGroup.InUse)},
+				{Value: "withdb", Label: s.t("含数据库")},
+			},
+		}
+
+		var slotSection core.Node
+		if len(filteredSlots) == 0 {
+			slotSection = workspaceui.EmptyState{
+				Icon:  lucide.Folder,
+				Title: s.t("没有匹配的数据槽"),
+				Hint:  s.t("尝试切换上方的状态筛选。"),
+			}
+		} else {
+			cardChildren := make([]core.Node, 0, len(filteredSlots)*2)
+			for idx, sl := range filteredSlots {
 				slot := sl
 				slotKey := slot.Package + "/" + slot.Name
 				dbCnt := dbCountBySlot[slotKey]
@@ -375,27 +406,26 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 					},
 				)
 
-				cardChildren = append(cardChildren,
-					hDivider(colors),
-					core.View{
-						Style: core.Style{Padding: core.Symmetric(2, workspaceui.SpaceS)},
-						Children: []core.Node{
-							ui.ListRow{
-								Icon:     lucide.Folder,
-								IconTint: iconTint,
-								Title:    slot.Name,
-								Subtitle: strings.Join(parts, " · "),
-								Trailing: core.View{
-									Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, FlexShrink: core.Shrink(0)},
-									Children: actions,
-								},
+				if idx > 0 {
+					cardChildren = append(cardChildren, hDivider(colors))
+				}
+				cardChildren = append(cardChildren, core.View{
+					Style: core.Style{Padding: core.Symmetric(2, workspaceui.SpaceS)},
+					Children: []core.Node{
+						ui.ListRow{
+							Icon:     lucide.Folder,
+							IconTint: iconTint,
+							Title:    slot.Name,
+							Subtitle: strings.Join(parts, " · "),
+							Trailing: core.View{
+								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, FlexShrink: core.Shrink(0)},
+								Children: actions,
 							},
 						},
 					},
-				)
+				})
 			}
-
-			groupNodes = append(groupNodes, core.View{
+			slotSection = core.View{
 				Style: core.Style{
 					CornerRadius: ui.RadiusCard,
 					BorderWidth:  1,
@@ -405,50 +435,77 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 					return core.Style{Background: colors.Raised(), BorderColor: colors.Border()}
 				},
 				Children: cardChildren,
-			})
+			}
 		}
-	}
 
-	kpiSidebar := core.View{
-		Style: core.Style{
-			Width:      core.Pt(248),
-			FlexShrink: core.Shrink(0),
-			Gap:        workspaceui.SpaceS,
-		},
-		Children: []core.Node{
-			kpiCard(lucide.Folder, colors.Accent, s.t("数据槽总数"), fmt.Sprintf("%d", len(slots))),
-			kpiCard(lucide.Activity, inUseTint, s.t("运行占用"), fmt.Sprintf("%d", inUseCount)),
-			kpiCard(lucide.Database, colors.Accent, s.t("SQLite 库"), fmt.Sprintf("%d", totalDBs)),
-			kpiCard(lucide.File, colors.Muted, "DataStore", fmt.Sprintf("%d", totalPBs)),
-			core.Text{
-				Content:   s.t("根路径：~/Library/Application Support/apksim/cache/data/<包名>/<环境名>/ · 占用中的环境需先停止对应实例后才能删除。"),
-				Style:     ui.TypeCaption.Merge(core.Style{Padding: core.Edges{Top: workspaceui.SpaceXS}}),
-				StyleFunc: ui.Colored(colors.Muted),
-			},
-		},
-	}
+		subText := activeGroup.Package
+		if pkgApp.Label != "" && pkgApp.Label != activeGroup.Package {
+			subText = pkgApp.Label
+		}
 
-	_ = kpiRow
-
-	return core.View{
-		Style: core.Style{Direction: core.Row, AlignItems: core.AlignStart, Width: core.Pct(100), Gap: workspaceui.SpaceL},
-		Children: []core.Node{
-			kpiSidebar,
-			core.View{
-				Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: workspaceui.SpaceM},
-				Children: []core.Node{
-					toolbar,
-					core.View{
-						Style:    core.Style{Gap: workspaceui.SpaceM},
-						Children: groupNodes,
+		detailContent = core.View{
+			Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
+			Children: []core.Node{
+				core.View{
+					Style:     core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceL)},
+					StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
+					Children: []core.Node{
+						renderAppIcon(cx, pkgApp, colors, 28),
+						core.View{
+							Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Gap: 1},
+							Children: []core.Node{
+								core.Text{Content: activeGroup.Package, MaxLines: 1, Selectable: core.SelectableOn, Style: ui.TypeHeading},
+								core.Text{Content: subText, MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+							},
+						},
+						core.View{
+							Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, FlexShrink: core.Shrink(0)},
+							Children: headerBadges,
+						},
+					},
+				},
+				hDivider(colors),
+				core.Scroll{
+					Style: ui.FillRest,
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceM},
+							Children: []core.Node{
+								core.View{
+									Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter},
+									Children: []core.Node{filterTabs},
+								},
+								slotSection,
+								core.Text{
+									Content:   s.t("根路径：~/Library/Application Support/apksim/cache/data/<包名>/<环境名>/ · 占用中的环境需先停止对应实例后才能删除。"),
+									Style:     ui.TypeCaption,
+									StyleFunc: ui.Colored(colors.Muted),
+								},
+							},
+						},
 					},
 				},
 			},
-		},
+		}
+	}
+
+	return core.View{
+		Style:    core.Style{Direction: core.Row, FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
+		Children: []core.Node{masterCol, vDivider(colors), detailContent},
 	}
 }
 
 func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
+	width := cx.Env().Window().Width
+	pickTable := width < 1550
+	stackCell := width < 1250
+	masterWidth := core.Points(256)
+	if pickTable {
+		masterWidth = 218
+	}
+	if width < 1050 {
+		masterWidth = 176
+	}
 	dbs := s.databases.Get()
 	if len(dbs) == 0 {
 		return core.Scroll{
@@ -472,11 +529,20 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 	}
 
 	insts := s.instances.Get()
+	ownerBySlot := make(map[[2]string]int)
+	for _, sl := range s.slots.Get() {
+		if sl.LockPID > 0 {
+			ownerBySlot[[2]string{sl.Package, sl.Name}] = sl.LockPID
+		}
+	}
 	findRunning := func(pkg, slot string) *apksim.Instance {
 		for i := range insts {
 			it := &insts[i]
 			itPkg := s.resolveInstancePackage(it.Package, it.APK, it.APKName)
-			if pkg != "" && itPkg == pkg && (slot == "" || it.Slot == "" || it.Slot == slot) {
+			if pkg != "" && itPkg == pkg && slot != "" && it.Slot == slot {
+				return it
+			}
+			if it.Slot == "" && (itPkg == "" || itPkg == pkg) && ownerBySlot[[2]string{pkg, slot}] == it.PID {
 				return it
 			}
 		}
@@ -567,7 +633,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 				sub = filepath.Dir(item.Name) + " · " + sub
 			}
 			listNodes = append(listNodes, ui.ListRow{
-				Icon:     lucide.Database,
+				Icon: lucide.Database,
 				IconTint: func() core.Color {
 					if isSel {
 						return colors.Accent()
@@ -590,7 +656,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 	}
 
 	masterCol := core.View{
-		Style:     core.Style{Width: core.Pt(276), FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
+		Style:     core.Style{Width: core.Pt(masterWidth), FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
 		StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
 		Children: []core.Node{
 			core.View{
@@ -785,7 +851,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 				OnChange:    s.dbSQL.Set,
 				OnSubmit:    func(string) { s.runDBSQL() },
 				Style: core.Style{
-					FlexGrow:     1,
+					FlexGrow: 1, MinWidth: core.Pt(0), FlexBasis: core.Pt(0),
 					FontSize:     12,
 					Height:       core.Pt(ui.ButtonHeight),
 					CornerRadius: ui.RadiusControl,
@@ -796,11 +862,14 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 					return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
 				},
 			},
-			ui.Button{Text: s.t("执行查询"), Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, OnPress: s.runDBSQL},
+			ui.Button{Text: s.t("执行查询"), Icon: lucide.Play, Size: ui.SizeSmall, Variant: ui.ButtonPrimary, Disabled: func() bool { return s.selectedDB.Get() == "" }, OnPress: s.runDBSQL},
 		},
 	}
 
 	resultSection := core.Dynamic(func(cx *core.Scope) core.Node {
+		if s.dbReading.Get() {
+			return core.Text{Content: s.t("正在执行查询…"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}
+		}
 		if msg := s.dbError.Get(); msg != "" {
 			return workspaceui.Banner{Tone: workspaceui.Danger, Icon: lucide.CircleAlert, Text: msg}
 		}
@@ -825,8 +894,7 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 				core.View{
 					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceM)},
 					Children: []core.Node{
-						core.Text{Content: s.t("可拖拽表头分隔线调整列宽，点击任意单元格在右侧查看完整内容与格式化 JSON"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
-						core.View{Style: core.Style{FlexGrow: 1}},
+						core.Text{Content: s.t("拖动分隔线调整列宽，点选单元格查看详情。"), MaxLines: 2, Style: ui.TypeCaption.Merge(core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)}), StyleFunc: ui.Colored(colors.Muted)},
 						ui.Button{
 							Text:    s.t("复制 JSON"),
 							Icon:    lucide.Copy,
@@ -845,6 +913,26 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		}
 	})
 
+	var tableRail, queryContent []core.Node
+	if pickTable {
+		options := make([]ui.Option[string], 0, len(s.dbTables.Get()))
+		for _, table := range s.dbTables.Get() {
+			options = append(options, ui.Option[string]{Value: table, Label: table})
+		}
+		if len(options) > 0 {
+			queryContent = append(queryContent, ui.FormRow{
+				Title:   s.t("数据表"),
+				Control: ui.Select[string]{Label: s.t("选择数据表"), Placeholder: s.t("自定义 SQL"), Value: s.selectedTable.Get, OnChange: s.selectDBTable, Options: options, Style: core.Style{MinWidth: core.Pt(200)}},
+			})
+		}
+	} else {
+		tableRail = []core.Node{tablesCol, vDivider(colors)}
+	}
+	queryContent = append(queryContent, queryCard, resultSection)
+	tableRail = append(tableRail, core.Scroll{
+		Style:    ui.FillRest,
+		Children: []core.Node{core.View{Style: core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceM}, Children: queryContent}},
+	})
 	detailCol := core.View{
 		Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
 		Children: []core.Node{
@@ -855,20 +943,8 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 			},
 			hDivider(colors),
 			core.View{
-				Style: core.Style{Direction: core.Row, FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
-				Children: []core.Node{
-					tablesCol,
-					vDivider(colors),
-					core.Scroll{
-						Style: ui.FillRest,
-						Children: []core.Node{
-							core.View{
-								Style:    core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceM},
-								Children: []core.Node{queryCard, resultSection},
-							},
-						},
-					},
-				},
+				Style:    core.Style{Direction: core.Row, FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
+				Children: tableRail,
 			},
 		},
 	}
@@ -878,24 +954,35 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		if cell == nil {
 			return nil
 		}
-		return core.View{
-			Style:    core.Style{Direction: core.Row, FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
-			Children: []core.Node{vDivider(colors), renderDBCellInspector(cx, s, colors, *cell)},
+		panel := renderDBCellInspector(cx, s, colors, *cell, stackCell)
+		if stackCell {
+			return core.View{Style: core.Style{FlexShrink: core.NoShrink}, Children: []core.Node{hDivider(colors), panel}}
 		}
+		return core.View{Style: core.Style{Direction: core.Row, FlexShrink: core.NoShrink, MinHeight: core.Pt(0)}, Children: []core.Node{vDivider(colors), panel}}
 	})
+
+	panes := []core.Node{masterCol, vDivider(colors)}
+	if stackCell {
+		detailCol.Children = append(detailCol.Children, inspectorNode)
+	}
+	panes = append(panes, detailCol)
+	if !stackCell {
+		panes = append(panes, inspectorNode)
+	}
 
 	return core.View{
 		Style:    core.Style{Direction: core.Row, FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
-		Children: []core.Node{masterCol, vDivider(colors), detailCol, inspectorNode},
+		Children: panes,
 	}
 }
 
 func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apksim.DBQueryResult) core.Node {
 	colDefaults := make([]core.Points, len(res.Columns))
+	colKeys := make([]string, len(res.Columns))
 	for c, col := range res.Columns {
 		maxLen := len([]rune(col))
 		for _, row := range res.Rows {
-			text := formatDBCell(row[col])
+			text := formatDBCell(row.Values[c])
 			if idx := strings.IndexByte(text, '\n'); idx >= 0 {
 				text = text[:idx]
 			}
@@ -911,6 +998,7 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 			w = 320
 		}
 		colDefaults[c] = w
+		colKeys[c] = fmt.Sprintf("%d:%s", c, col)
 	}
 
 	const idxWidth core.Points = 44
@@ -919,10 +1007,10 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 		colName := col
 		defW := colDefaults[c]
 		headerPanels = append(headerPanels, base.ResizablePanel{
-			Size:     func() core.Points { return s.getDBColWidth(colName, defW) },
-			MinSize:  72,
-			MaxSize:  720,
-			OnResize: func(sz core.Points) { s.setDBColWidth(colName, sz) },
+			Size:    func() core.Points { return s.getDBColWidth(colKeys[c], defW) + 1 },
+			MinSize: 73, MaxSize: 721,
+			TestID:   fmt.Sprintf("db-header-%d", c),
+			OnResize: func(sz core.Points) { s.setDBColWidth(colKeys[c], sz-1) },
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Padding: core.Symmetric(7, workspaceui.SpaceS)},
@@ -949,6 +1037,13 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 				Axis:        base.Horizontal,
 				HandleLabel: s.t("调整列宽"),
 				Panels:      headerPanels,
+				StyleFunc: func() core.Style {
+					var total core.Points
+					for c, key := range colKeys {
+						total += s.getDBColWidth(key, colDefaults[c]) + 1
+					}
+					return core.Style{Width: core.Pt(total), FlexBasis: core.Pt(total), FlexShrink: core.NoShrink}
+				},
 			},
 		},
 	}
@@ -959,9 +1054,6 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 
 	for rIdx, row := range res.Rows {
 		rowNum := rIdx
-		rowMap := row
-		rowJSONBytes, _ := json.MarshalIndent(rowMap, "", "  ")
-		rowJSON := string(rowJSONBytes)
 		tableRows = append(tableRows, hDivider(colors))
 		cells := make([]core.Node, 0, len(res.Columns)*2+1)
 		cells = append(cells, core.View{
@@ -973,7 +1065,7 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 		for c, col := range res.Columns {
 			colName := col
 			defW := colDefaults[c]
-			raw := row[col]
+			raw := row.Values[c]
 			isNull := raw == nil
 			valText := formatDBCell(raw)
 			textColor := colors.Text
@@ -982,15 +1074,16 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 			}
 			cells = append(cells, vDivider(colors))
 			cells = append(cells, core.View{
-				Style: core.Style{FlexShrink: core.Shrink(0)},
+				TestID: fmt.Sprintf("db-cell-%d-%d", rowNum, c),
+				Style:  core.Style{FlexShrink: core.Shrink(0)},
 				StyleFunc: func() core.Style {
 					st := core.Style{
-						Width:       core.Pt(s.getDBColWidth(colName, defW)),
+						Width:       core.Pt(s.getDBColWidth(colKeys[c], defW)),
 						Padding:     core.Symmetric(6, workspaceui.SpaceS),
 						BorderWidth: 0,
 						BorderColor: core.Transparent,
 					}
-					if sel := s.dbSelectedCell.Get(); sel != nil && sel.RowIndex == rowNum && sel.Column == colName {
+					if sel := s.dbSelectedCell.Get(); sel != nil && sel.RowIndex == rowNum && sel.ColumnIndex == c {
 						st.Background = kit.Selected()
 						st.BorderWidth = 1
 						st.BorderColor = colors.Accent()
@@ -999,12 +1092,14 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 					return st
 				},
 				OnPress: func(core.PressEvent) {
+					rowJSON, _ := tryPrettyJSON(string(row.JSON))
 					s.dbSelectedCell.Set(&dbSelectedCell{
-						RowIndex: rowNum,
-						Column:   colName,
-						Value:    valText,
-						IsNull:   isNull,
-						RowJSON:  rowJSON,
+						RowIndex:    rowNum,
+						ColumnIndex: c,
+						Column:      colName,
+						Value:       valText,
+						IsNull:      isNull,
+						RowJSON:     rowJSON,
 					})
 				},
 				Children: []core.Node{
@@ -1042,7 +1137,7 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 	}
 }
 
-func renderDBCellInspector(cx *core.Scope, s *appState, colors ui.Colors, cell dbSelectedCell) core.Node {
+func renderDBCellInspector(cx *core.Scope, s *appState, colors ui.Colors, cell dbSelectedCell, stacked bool) core.Node {
 	formatted, isJSON := tryPrettyJSON(cell.Value)
 	valBadge := ui.Badge{Text: fmt.Sprintf(s.t("%d 字符"), len([]rune(cell.Value))), Variant: ui.BadgeNeutral}
 	if isJSON {
@@ -1051,8 +1146,12 @@ func renderDBCellInspector(cx *core.Scope, s *appState, colors ui.Colors, cell d
 		valBadge = ui.Badge{Text: "NULL", Variant: ui.BadgeNeutral}
 	}
 
+	panelStyle := core.Style{Width: core.Pt(300), FlexShrink: core.NoShrink, MinHeight: core.Pt(0)}
+	if stacked {
+		panelStyle = core.Style{Height: core.Pt(210), MinHeight: core.Pt(0), FlexShrink: core.NoShrink}
+	}
 	return core.View{
-		Style:     core.Style{Width: core.Pt(300), FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
+		Style:     panelStyle,
 		StyleFunc: func() core.Style { return core.Style{Background: colors.Surface()} },
 		Children: []core.Node{
 			core.View{

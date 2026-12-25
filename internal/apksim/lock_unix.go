@@ -8,16 +8,26 @@ import (
 	"syscall"
 )
 
-func IsSlotLocked(slotPath string) bool {
-	lockFile := filepath.Join(slotPath, ".lock")
-	f, err := os.OpenFile(lockFile, os.O_CREATE|os.O_RDWR, 0o600)
+func slotLockState(slotPath string) (bool, int) {
+	f, err := os.Open(filepath.Join(slotPath, ".lock"))
+	if os.IsNotExist(err) {
+		return false, 0
+	}
 	if err != nil {
-		return false
+		return true, 0
 	}
 	defer f.Close()
+	lock := syscall.Flock_t{Type: syscall.F_WRLCK}
+	if err := syscall.FcntlFlock(f.Fd(), syscall.F_GETLK, &lock); err != nil {
+		return true, 0
+	}
+	if lock.Type != syscall.F_UNLCK {
+		return true, max(0, int(lock.Pid))
+	}
+	// BSD locks may have no identifiable process owner.
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return true
+		return true, 0
 	}
 	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-	return false
+	return false, 0
 }

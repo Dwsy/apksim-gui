@@ -4,6 +4,13 @@ package main
 // Used by s.t(zh) / s.tf(zhFmt, args...) so zh-CN stays zero-overhead and
 // English switches reactively across all views, dialogs, and notices.
 var phraseEn = map[string]string{
+	"数据表": "Tables",
+	"选择数据表": "Select table",
+	"自定义 SQL": "Custom SQL",
+	"拖动分隔线调整列宽，点选单元格查看详情。": "Drag column dividers to resize. Select a cell to inspect it.",
+	"正在执行查询…": "Running query…",
+	"查询结果超过 500 行，请使用 LIMIT": "More than 500 rows. Add a LIMIT to the query.",
+	"查询结果超过 4 MiB，请减少列或使用 LIMIT": "Result exceeds 4 MiB. Select fewer columns or add a LIMIT.",
 	// Pipeline & startup
 	"compat 预检":                      "compat preflight",
 	"静态检查 ABI、16KB 页与缺失符号":           "Static check for ABI, 16KB pages, and missing symbols",
