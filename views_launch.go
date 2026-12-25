@@ -289,7 +289,8 @@ func compactInput(colors ui.Colors, label, placeholder string, val func() string
 		Value:       val,
 		OnChange:    set,
 		Style: core.Style{
-			Width:        core.Pt(minWidth),
+			MinWidth:     core.Pt(minWidth),
+			FlexGrow:     1,
 			FontSize:     13,
 			Height:       core.Pt(30),
 			CornerRadius: ui.RadiusControl,
@@ -444,9 +445,9 @@ func renderDevicePicker(cx *core.Scope, s *appState, colors ui.Colors) core.Node
 					core.View{
 						Style: core.Style{Gap: 1, MinWidth: core.Pt(0)},
 						Children: []core.Node{
-							core.Text{Content: p.Title, MaxLines: 1, Style: ui.TypeBody},
-							core.Text{Content: p.Subtitle, MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
-							core.Text{Content: p.Meta, MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+							core.Text{Content: s.t(p.Title), MaxLines: 1, Style: ui.TypeBody},
+							core.Text{Content: s.t(p.Subtitle), MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
+							core.Text{Content: s.t(p.Meta), MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)},
 						},
 					},
 				},
@@ -816,7 +817,7 @@ func renderLaunchAdvancedTab(cx *core.Scope, s *appState, colors ui.Colors) core
 			},
 			core.View{
 				Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
-				Children: []core.Node{repeatableEditor(cx, s.t("跳过指定原生库（--skip-library NAME）"), s.t("例如 libfoo"), s.newSkipLibrary, s.skipLibraries)},
+				Children: []core.Node{repeatableEditor(cx, s, s.t("跳过指定原生库（--skip-library NAME）"), s.t("例如 libfoo"), s.newSkipLibrary, s.skipLibraries)},
 			},
 		},
 	}
@@ -835,10 +836,10 @@ func renderLaunchInjectTab(cx *core.Scope, s *appState) core.Node {
 			core.View{
 				Style: core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceM},
 				Children: []core.Node{
-					repeatableEditor(cx, "--data-file PATH=VALUE", "files/datastore/user_info.preferences_pb=...", s.newDataFile, s.dataFiles),
-					repeatableEditor(cx, "--sdcard-file PATH=VALUE", s.t("text:hello 或 base64"), s.newSdcardFile, s.sdcardFiles),
-					repeatableEditor(cx, "--setting NS:KEY=VALUE", "global:adb_enabled=1", s.newSetting, s.settings),
-					repeatableEditor(cx, "--broadcast ACTION;...", "com.example.ACT;es:k=v", s.newBroadcast, s.broadcasts),
+					repeatableEditor(cx, s, "--data-file PATH=VALUE", "files/datastore/user_info.preferences_pb=...", s.newDataFile, s.dataFiles),
+					repeatableEditor(cx, s, "--sdcard-file PATH=VALUE", s.t("text:hello 或 base64"), s.newSdcardFile, s.sdcardFiles),
+					repeatableEditor(cx, s, "--setting NS:KEY=VALUE", "global:adb_enabled=1", s.newSetting, s.settings),
+					repeatableEditor(cx, s, "--broadcast ACTION;...", "com.example.ACT;es:k=v", s.newBroadcast, s.broadcasts),
 				},
 			},
 		},
@@ -922,7 +923,7 @@ func renderLaunchCompatTab(cx *core.Scope, s *appState, colors ui.Colors) core.N
 	})
 }
 
-func repeatableEditor(cx *core.Scope, label, placeholder string, draft *core.Signal[string], list *sliceSignal[string]) core.Node {
+func repeatableEditor(cx *core.Scope, s *appState, label, placeholder string, draft *core.Signal[string], list *sliceSignal[string]) core.Node {
 	colors := ui.ColorsOf(cx)
 	add := func() {
 		v := strings.TrimSpace(draft.GetUntracked())
@@ -948,7 +949,7 @@ func repeatableEditor(cx *core.Scope, label, placeholder string, draft *core.Sig
 						return core.Style{Background: colors.Field(), BorderColor: colors.FieldBorder(), Color: colors.Text()}
 					},
 				},
-				ui.Button{Text: "添加", Icon: lucide.Plus, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: add},
+				ui.Button{Text: s.t("添加"), Icon: lucide.Plus, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: add},
 			),
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				items := list.Get()
@@ -960,7 +961,7 @@ func repeatableEditor(cx *core.Scope, label, placeholder string, draft *core.Sig
 					i := idx
 					nodes = append(nodes, workspaceui.Row(
 						core.Text{Content: it, Selectable: core.SelectableOn, Style: ui.TypeCaption.Merge(core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)})},
-						ui.IconButton{Label: "移除 " + it, Icon: lucide.Trash, OnPress: func() {
+						ui.IconButton{Label: s.t("移除 ") + it, Icon: lucide.Trash, OnPress: func() {
 							cur := list.GetUntracked()
 							if i < len(cur) {
 								next := append(append([]string{}, cur[:i]...), cur[i+1:]...)
