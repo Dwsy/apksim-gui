@@ -199,9 +199,18 @@ jobs:
           if [[ -z "$record" ]]; then
             gh release create "$tag" --verify-tag --draft \
               --title "apksim-gui $tag" --notes-file "$RUNNER_TEMP/release-notes.md"
-            record=$(release_record)
+            # Draft listing may lag a successful create. Wait for readback
+            # without issuing another create or masking API errors.
+            for attempt in 1 2 3 4 5 6; do
+              record=$(release_record)
+              [[ -n "$record" ]] && break
+              sleep 2
+            done
           fi
-          [[ "$record" =~ ^[0-9]+$'\t'(true|false)$ ]]
+          if [[ ! "$record" =~ ^[0-9]+$'\t'(true|false)$ ]]; then
+            echo "Exact release draft did not become visible; rerun the publish job." >&2
+            exit 1
+          fi
           IFS=$'\t' read -r release_id draft <<< "$record"
           asset_record() {
             gh api --paginate "repos/$GH_REPO/releases/$release_id/assets?per_page=100" \
