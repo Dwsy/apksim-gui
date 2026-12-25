@@ -1,0 +1,141 @@
+name: macOS ARM64 release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-arm64-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    env:
+      GOTOOLCHAIN: local
+      APKSIM_E2E: '0'
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Verify ARM64 runner and release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          test "$(go env GOARCH)" = arm64
+          version=$(awk '/^version: / {print $2; exit}' nsgo.yaml)
+          test -n "$version"
+          if [[ "$GITHUB_REF_TYPE" = tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+          go version
+          xcodebuild -version
+
+      - name: Build native IOSurface bridge from source
+        run: sh internal/surfaceview/native/build.sh
+
+      - name: Test and build macOS ARM64 application
+        shell: bash
+        run: |
+          set -euo pipefail
+          go tool nsgo test ./...
+          go build ./...
+          go tool nsgo build -target macos_arm64 -output "$RUNNER_TEMP/apksim-gui-build" -installers=false
+
+      - name: Verify, package and checksum application
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=$(find "$RUNNER_TEMP/apksim-gui-build" -maxdepth 3 -type d -name apksim-gui.app -print -quit)
+          test -n "$app"
+          binary="$app/Contents/MacOS/apksim-gui"
+          bridge="$app/Contents/Frameworks/libapksim-live.dylib"
+          test -f "$binary"
+          test -f "$bridge"
+          test "$(lipo -archs "$binary")" = arm64
+          test "$(lipo -archs "$bridge")" = arm64
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$APP_VERSION"
+          codesign --verify --deep --strict "$app"
+          codesign -dvv "$app"
+
+          mkdir -p release
+          zip="apksim-gui-${APP_VERSION}-macos-arm64.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "release/$zip"
+          {
+            printf 'version=%s\ncommit=%s\nrun_id=%s\n' "$APP_VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID"
+            printf 'application_architecture=%s\nbridge_architecture=%s\n' "$(lipo -archs "$binary")" "$(lipo -archs "$bridge")"
+            sw_vers
+            go version
+            xcodebuild -version
+            codesign -dvv "$app" 2>&1
+          } > release/BUILD_INFO.txt
+          (cd release && shasum -a 256 "$zip" BUILD_INFO.txt > SHA256SUMS.txt)
+          cat release/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: apksim-gui-macos-arm64
+          path: release/*
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: apksim-gui-macos-arm64
+          path: release
+
+      - name: Verify artifact and publish GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd release && sha256sum -c SHA256SUMS.txt)
+          version="${GITHUB_REF_NAME#v}"
+          zip="release/apksim-gui-${version}-macos-arm64.zip"
+          test -f "$zip"
+          cat > "$RUNNER_TEMP/release-notes.md" <<EOF
+          Native macOS ARM64 build of apksim-gui for Apple Silicon.
+
+          - Interactive IOSurface live display with native device skins, resolution controls and collapsible quick actions.
+          - Independent launch progress, dismissible status and persistent launch history, including warm launches.
+          - Exact data-slot selection and read-only SQLite inspection.
+          - Optional droidsim launch configuration when the external Android CLI/runtime is installed.
+
+          Download the ZIP, extract apksim-gui.app, and move it to Applications. apksim is a separate required CLI for the native live display.
+
+          The application is ad-hoc signed, not Developer ID signed or notarized. macOS may require an explicit approval to open a downloaded app. Verify SHA256SUMS.txt before installing; no system-wide Gatekeeper changes are required.
+
+          Built from tag $GITHUB_REF_NAME on a GitHub-hosted ARM64 Mac. The standard automated test suite runs in CI; real apksim E2E tests require a separately installed engine and are not run on this hosted runner.
+
+          Build: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID
+          EOF
+          gh release create "$GITHUB_REF_NAME" "$zip" release/SHA256SUMS.txt release/BUILD_INFO.txt \
+            --verify-tag --title "apksim-gui $GITHUB_REF_NAME" --notes-file "$RUNNER_TEMP/release-notes.md"
+          gh release view "$GITHUB_REF_NAME" --json tagName,url,isDraft,isPrerelease,assets
