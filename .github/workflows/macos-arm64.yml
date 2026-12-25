@@ -172,7 +172,7 @@ jobs:
 
           - Interactive IOSurface live display with native device skins, resolution controls and collapsible quick actions.
           - Independent launch progress, dismissible status and persistent launch history, including warm launches.
-          - Exact data-slot selection and read-only SQLite inspection.
+          - Instance-scoped read-only SQLite inspection, verified data-slot ownership, and stable scrolling through polling and repeated SQL.
           - Optional droidsim launch configuration when its external Android CLI/runtime is installed.
 
           The Go application is compiled for Darwin/ARM64 from source in Linux CI. The Objective-C IOSurface bridge is a pinned, source-traceable ARM64 library compiled on macOS with deployment target 13.0. CI validates its source and binary checksums, verifies that code/data sections are unchanged by signing, and uses rcodesign for ad hoc signatures. No Apple SDK is distributed or required on Linux.

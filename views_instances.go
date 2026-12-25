@@ -462,13 +462,23 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 	if it.FirstFrame {
 		badgeVar = ui.BadgeSuccess
 	}
-	subtitle := fmt.Sprintf("PID %d · %s", it.PID, it.Device)
-	subtitle += s.t(" · 槽 ") + slotOrDefault(it.Slot)
-	if it.AdbSerial != "" {
-		subtitle += " · " + it.AdbSerial
-	}
-	if it.ControlPort > 0 {
-		subtitle += fmt.Sprintf(" · ctrl:%d", it.ControlPort)
+	subtitle := func() string {
+		slot := slotOrDefault(it.Slot)
+		if s.instanceTab.Get() == "db" {
+			target := s.dbTarget.Get()
+			slot = s.t("待确认")
+			if target.PID == it.PID && target.Path != "" {
+				slot = target.Slot
+			}
+		}
+		line := fmt.Sprintf("PID %d · %s", it.PID, it.Device) + s.t(" · 槽 ") + slot
+		if it.AdbSerial != "" {
+			line += " · " + it.AdbSerial
+		}
+		if it.ControlPort > 0 {
+			line += fmt.Sprintf(" · ctrl:%d", it.ControlPort)
+		}
+		return line
 	}
 
 	header := core.View{
@@ -550,13 +560,14 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 									{Value: "live", Label: s.t("实时画面")},
 									{Value: "overview", Label: s.tr("instances.tab.overview")},
 									{Value: "logs", Label: s.tr("instances.tab.logs")},
+									{Value: "db", Label: s.tr("instances.tab.db")},
 									{Value: "control", Label: s.tr("instances.tab.control")},
 								},
 							},
 						},
 					},
 					core.Text{
-						Content:    subtitle,
+						ContentFunc: subtitle,
 						MaxLines:   1,
 						Selectable: core.SelectableOn,
 						Style:      ui.TypeCaption.Merge(core.Style{FlexShrink: core.Shrink(1), MinWidth: core.Pt(0)}),
@@ -571,6 +582,8 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 		switch s.instanceTab.Get() {
 		case "live":
 			return renderLiveInstance(cx,s,colors,it)
+		case "db":
+			return renderInstanceDatabase(cx, s, colors, it.PID)
 		case "control", "port":
 			return core.Scroll{
 				Style: ui.FillRest,

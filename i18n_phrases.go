@@ -4,6 +4,15 @@ package main
 // Used by s.t(zh) / s.tf(zhFmt, args...) so zh-CN stays zero-overhead and
 // English switches reactively across all views, dialogs, and notices.
 var phraseEn = map[string]string{
+	"尚未确认当前实例的数据槽":                      "Data slot not verified for this instance",
+	"仅显示由当前实例 PID 实际持锁的数据槽，避免读取其他实例数据。": "Only the data slot locked by this instance PID is shown, so other instance data cannot be selected.",
+	"当前实例数据槽未发现 SQLite 数据库，请重新扫描。":      "No SQLite databases in this instance's data slot. Rescan to check again.",
+	"未发现 SQLite 数据库，请重新扫描。":             "No SQLite databases found. Rescan to check again.",
+	"上次结果": "Previous result",
+	"只读查询 · 拖动分隔线调整列宽，点击单元格查看详情。": "Read-only · Drag column dividers to resize; click a cell to inspect.",
+	"搜索数据库": "Search databases",
+	"待确认":   "Unverified",
+
 	"切换真实设备；尺寸不匹配时皮肤自动关闭。": "Switches the real device; incompatible dimensions disable the skin.",
 	"实时调整 Android 尺寸和密度。": "Changes Android display size and density live.",
 	"折叠 / 展开": "Fold / unfold",

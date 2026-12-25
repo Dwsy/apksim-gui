@@ -19,24 +19,26 @@ import (
 func renderSlotsView(cx *core.Scope, s *appState) core.Node {
 	colors := ui.ColorsOf(cx)
 
-	tabs := ui.Tabs[string]{
-		Variant:  ui.TabsSegmented,
-		Equal:    true,
-		Size:     ui.SizeSmall,
-		Label:    s.t("数据与数据库检查"),
-		Value:    s.slotsTab.Get,
-		OnChange: s.slotsTab.Set,
-		Options: []ui.Option[string]{
-			{Value: "db", Label: fmt.Sprintf("%s (%d)", s.tr("slots.tab.db"), len(s.databases.Get()))},
-			{Value: "slots", Label: fmt.Sprintf("%s (%d)", s.tr("slots.tab.slots"), len(s.slots.Get()))},
-		},
-	}
+	tabs := core.Dynamic(func(cx *core.Scope) core.Node {
+		return ui.Tabs[string]{
+			Variant:  ui.TabsSegmented,
+			Equal:    true,
+			Size:     ui.SizeSmall,
+			Label:    s.t("数据与数据库检查"),
+			Value:    s.slotsTab.Get,
+			OnChange: s.slotsTab.Set,
+			Options: []ui.Option[string]{
+				{Value: "db", Label: fmt.Sprintf("%s (%d)", s.tr("slots.tab.db"), len(s.databases.Get()))},
+				{Value: "slots", Label: fmt.Sprintf("%s (%d)", s.tr("slots.tab.slots"), len(s.slots.Get()))},
+			},
+		}
+	})
 
 	body := core.Dynamic(func(cx *core.Scope) core.Node {
 		if s.slotsTab.Get() == "slots" {
 			return renderSlotsList(cx, s, colors)
 		}
-		return renderDatabaseInspector(cx, s, colors)
+		return renderDatabaseInspector(cx, s, colors, instanceDBTarget{})
 	})
 
 	return core.View{
@@ -495,40 +497,41 @@ func renderSlotsList(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
 	}
 }
 
-func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
-	width := cx.Env().Window().Width
-	pickTable := width < 1550
-	stackCell := width < 1250
-	masterWidth := core.Points(256)
-	if pickTable {
-		masterWidth = 218
-	}
-	if width < 1050 {
-		masterWidth = 176
-	}
+// Instance and the global data-slot page share the same inspector; the
+// former mounts it only for the data slot whose engine lock matches this PID.
+func renderInstanceDatabase(cx *core.Scope, s *appState, colors ui.Colors, pid int) core.Node {
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		target := s.dbTarget.Get()
+		if target.PID != pid || target.Path == "" {
+			return core.View{
+				Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), Padding: core.All(workspaceui.SpaceXL)},
+				Children: []core.Node{workspaceui.EmptyState{
+					Icon: lucide.Database, Title: s.t("尚未确认当前实例的数据槽"),
+					Hint:    s.t("仅显示由当前实例 PID 实际持锁的数据槽，避免读取其他实例数据。"),
+					Actions: []core.Node{ui.Button{Text: s.t("重新扫描"), Icon: lucide.RefreshCw, Variant: ui.ButtonSecondary, OnPress: s.refresh}},
+				}},
+			}
+		}
+		return renderDatabaseInspector(cx, s, colors, target)
+	})
+}
+
+func inspectorDatabases(s *appState, target instanceDBTarget) []apksim.DatabaseInfo {
 	dbs := s.databases.Get()
-	if len(dbs) == 0 {
-		return core.Scroll{
-			Style: ui.FillRest,
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{Padding: core.All(workspaceui.SpaceXL)},
-					Children: []core.Node{
-						workspaceui.EmptyState{
-							Icon:  lucide.Database,
-							Title: s.t("未发现 SQLite 数据库"),
-							Hint:  s.t("已通过 SQLite 文件头（SQLite format 3）扫描 cache/data/，暂未找到任何数据库（含无后缀 Room DB 与 .workdb）。"),
-							Actions: []core.Node{
-								ui.Button{Text: s.t("重新扫描"), Icon: lucide.RefreshCw, Variant: ui.ButtonSecondary, OnPress: s.refresh},
-							},
-						},
-					},
-				},
-			},
+	if target.PID == 0 {
+		return dbs
+	}
+	var scoped []apksim.DatabaseInfo
+	for _, db := range dbs {
+		if target.owns(db) {
+			scoped = append(scoped, db)
 		}
 	}
+	return scoped
+}
 
-	insts := s.instances.Get()
+func inspectorRunningLookup(s *appState, target instanceDBTarget) func(string, string) *apksim.Instance {
+	insts := s.instances.GetUntracked()
 	ownerBySlot := make(map[[2]string]int)
 	for _, sl := range s.slots.Get() {
 		if sl.LockPID > 0 {
@@ -549,17 +552,25 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		return nil
 	}
 
-	q := strings.ToLower(strings.TrimSpace(s.dbSearch.Get()))
-	selectedPath := s.selectedDB.Get()
-	var selectedInfo *apksim.DatabaseInfo
-	for i := range dbs {
-		if dbs[i].Path == selectedPath {
-			c := dbs[i]
-			selectedInfo = &c
-			break
+	if target.PID != 0 {
+		return func(pkg, slot string) *apksim.Instance {
+			if pkg == target.Package && slot == target.Slot {
+				for i := range insts {
+					if insts[i].PID == target.PID {
+						return &insts[i]
+					}
+				}
+			}
+			return nil
 		}
 	}
+	return findRunning
+}
 
+func renderDBCatalogRows(cx *core.Scope, s *appState, colors ui.Colors, target instanceDBTarget) core.Node {
+	dbs := inspectorDatabases(s, target)
+	findRunning := inspectorRunningLookup(s, target)
+	q := strings.ToLower(strings.TrimSpace(s.dbSearch.Get()))
 	type slotGroup struct {
 		Package string
 		Slot    string
@@ -625,7 +636,6 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		})
 		for _, db := range g.DBs {
 			item := db
-			isSel := item.Path == selectedPath
 			shortName := strings.TrimPrefix(item.Name, "databases/")
 			sub := fmt.Sprintf("%.1f KB", float64(item.Size)/1024.0)
 			if shortName == item.Name && strings.Contains(item.Name, "/") {
@@ -635,14 +645,14 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 			listNodes = append(listNodes, ui.ListRow{
 				Icon: lucide.Database,
 				IconTint: func() core.Color {
-					if isSel {
+					if item.Path == s.selectedDB.Get() {
 						return colors.Accent()
 					}
 					return colors.Muted()
 				},
 				Title:    shortName,
 				Subtitle: sub,
-				Selected: func() bool { return isSel },
+				Selected: func() bool { return item.Path == s.selectedDB.Get() },
 				Label:    fmt.Sprintf("%s %s %s", item.Package, item.Slot, item.Name),
 				OnPress:  func() { s.selectDatabase(item.Path) },
 			})
@@ -650,46 +660,33 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 	}
 	if len(listNodes) == 0 {
 		listNodes = append(listNodes, core.View{
-			Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
-			Children: []core.Node{core.Text{Content: s.tr("slots.empty_db"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
+			Style: core.Style{Padding: core.All(workspaceui.SpaceM)},
+			Children: []core.Node{core.Text{Content: func() string {
+				if target.PID != 0 && len(dbs) == 0 {
+					return s.t("当前实例数据槽未发现 SQLite 数据库，请重新扫描。")
+				}
+				if len(dbs) == 0 {
+					return s.t("未发现 SQLite 数据库，请重新扫描。")
+				}
+				return s.tr("slots.empty_db")
+			}(), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
 		})
 	}
 
-	masterCol := core.View{
-		Style:     core.Style{Width: core.Pt(masterWidth), FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
-		StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
-		Children: []core.Node{
-			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, Padding: core.All(workspaceui.SpaceS)},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0)},
-						Children: []core.Node{
-							workspaceui.SearchField{
-								Placeholder: s.tr("slots.search.placeholder"),
-								Value:       s.dbSearch.Get,
-								OnChange:    s.dbSearch.Set,
-							},
-						},
-					},
-					ui.IconButton{
-						Label:   s.tr("slots.rescan_db"),
-						Icon:    lucide.RefreshCw,
-						OnPress: s.refresh,
-					},
-				},
-			},
-			hDivider(colors),
-			core.Scroll{
-				Style: ui.FillRest,
-				Children: []core.Node{
-					core.View{
-						Style:    core.Style{Padding: core.All(workspaceui.SpaceS), Gap: 2},
-						Children: listNodes,
-					},
-				},
-			},
-		},
+	return core.View{Style: core.Style{Gap: 2}, Children: listNodes}
+}
+
+func renderDBHeader(cx *core.Scope, s *appState, colors ui.Colors, target instanceDBTarget) core.Node {
+	dbs := inspectorDatabases(s, target)
+	findRunning := inspectorRunningLookup(s, target)
+	selectedPath := s.selectedDB.Get()
+	var selectedInfo *apksim.DatabaseInfo
+	for i := range dbs {
+		if dbs[i].Path == selectedPath {
+			c := dbs[i]
+			selectedInfo = &c
+			break
+		}
 	}
 
 	var headerChildren []core.Node
@@ -721,6 +718,9 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 					Size:    ui.SizeSmall,
 					Variant: ui.ButtonSecondary,
 					OnPress: func() {
+						if !s.databasePathAllowed(selectedInfo.Path) {
+							return
+						}
 						if err := apksim.RevealInFinder(selectedInfo.Path); err != nil {
 							s.showNotice(ui.ToastError, s.t("无法打开 Finder"), err.Error())
 						}
@@ -732,104 +732,172 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		headerChildren = append(headerChildren, core.Text{Content: s.t("请从左侧选择一个数据库"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
 	}
 
-	tablesCol := core.View{
-		Style: core.Style{
-			Width:      core.Pt(216),
-			FlexShrink: core.Shrink(0),
-			MinHeight:  core.Pt(0),
-		},
+	return core.View{Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS}, Children: headerChildren}
+}
+
+func renderDBTableRail(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
+	kit := workspaceui.ColorsOf(cx)
+	// Only database selection changes the rail's identity. Choosing a table
+	// or refreshing its result changes row styling, not the scroll container.
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		_ = s.selectedDB.Get()
+		return core.View{
+			Style:     core.Style{Width: core.Pt(216), FlexShrink: core.NoShrink, MinHeight: core.Pt(0)},
+			StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
+			Children: []core.Node{
+				core.View{
+					Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM)},
+					Children: []core.Node{ui.Icon(lucide.Table, 14, colors.Muted), core.Text{ContentFunc: func() string { return fmt.Sprintf(s.t("数据表 (%d)"), len(s.dbTables.Get())) }, MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}), StyleFunc: ui.Colored(colors.Muted)}},
+				},
+				hDivider(colors),
+				core.Scroll{TestID: "db-tables-scroll", Style: ui.FillRest, Children: []core.Node{
+					core.Dynamic(func(cx *core.Scope) core.Node {
+						tables := s.dbTables.Get()
+						rows := make([]core.Node, 0, len(tables))
+						for _, table := range tables {
+							rows = append(rows, core.View{
+								Role: core.RoleButton, Label: table, OnPress: func(core.PressEvent) { s.selectDBTable(table) },
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Height: core.Pt(28), Padding: core.Symmetric(0, workspaceui.SpaceS), CornerRadius: ui.RadiusControl},
+								StyleFunc: func() core.Style {
+									if s.selectedTable.Get() == table {
+										return core.Style{Background: kit.Selected()}
+									}
+									return core.Style{Hover: &core.Style{Background: colors.Hover()}}
+								},
+								Children: []core.Node{ui.Icon(lucide.Table, 13, func() core.Color {
+									if s.selectedTable.Get() == table {
+										return colors.Accent()
+									}
+									return colors.Muted()
+								}), core.Text{Content: table, MaxLines: 1, Style: ui.TypeCaption.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)}), StyleFunc: func() core.Style {
+									if s.selectedTable.Get() == table {
+										return core.Style{Color: colors.Accent()}
+									}
+									return core.Style{Color: colors.Text()}
+								}}},
+							})
+						}
+						if len(rows) == 0 {
+							rows = append(rows, core.Text{Content: s.t("当前数据库未发现用户数据表。"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
+						}
+						return core.View{Style: core.Style{Padding: core.All(workspaceui.SpaceXS), Gap: 2}, Children: rows}
+					}),
+				}},
+			},
+		}
+	})
+}
+
+func renderDBResults(cx *core.Scope, s *appState, colors ui.Colors) core.Node {
+	// Preserve both scroll axes for a repeated query, including while its
+	// replacement is in flight. A different database/SQL has a new epoch.
+	return core.Dynamic(func(cx *core.Scope) core.Node {
+		_ = s.dbResultEpoch.Get()
+		return core.View{Style: ui.FillRest, Children: []core.Node{
+			core.View{Style: core.Style{Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceM), Gap: 4, FlexShrink: core.NoShrink}, Children: []core.Node{
+				core.Dynamic(func(cx *core.Scope) core.Node {
+					var status []core.Node
+					res := s.dbResult.Get()
+					if s.dbReading.Get() {
+						status = append(status, core.Text{Content: s.t("正在执行查询…"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
+					}
+					if msg := s.dbError.Get(); msg != "" {
+						status = append(status, workspaceui.Banner{Tone: workspaceui.Danger, Icon: lucide.CircleAlert, Text: msg})
+					}
+					if res != nil {
+						title := fmt.Sprintf(s.t("查询结果 (%d 行 · %d 列)"), len(res.Rows), len(res.Columns))
+						if len(res.Rows) == 0 {
+							title = s.t("查询结果 (0 行)")
+						}
+						if s.dbReading.Get() || s.dbError.Get() != "" {
+							title += " · " + s.t("上次结果")
+						}
+						status = append(status, core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS}, Children: []core.Node{
+							core.Text{Content: title, Style: ui.TypeHeading.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)})},
+							ui.Button{Text: s.t("复制 JSON"), Icon: lucide.Copy, Size: ui.SizeSmall, Variant: ui.ButtonSecondary, OnPress: func() {
+								cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(res.RawJSON)}}}})
+								s.showNotice(ui.ToastSuccess, s.t("已复制查询结果 JSON"), fmt.Sprintf(s.t("%d 行"), len(res.Rows)))
+							}},
+						}})
+						if len(res.Rows) == 0 {
+							status = append(status, core.Text{Content: s.t("空结果集"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
+						}
+					}
+					return core.View{Style: core.Style{Gap: 4}, Children: status}
+				}),
+			}},
+			core.Scroll{TestID: "db-result-scroll", Style: ui.FillRest, Children: []core.Node{
+				core.Scroll{TestID: "db-result-horizontal", Horizontal: true, Style: core.Style{MinWidth: core.Pt(0)}, Children: []core.Node{
+					core.Dynamic(func(cx *core.Scope) core.Node {
+						if res := s.dbResult.Get(); res != nil && len(res.Rows) > 0 {
+							return renderDBResultTable(cx, s, colors, res)
+						}
+						return nil
+					}),
+				}},
+			}},
+		}}
+	})
+}
+
+func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors, target instanceDBTarget) core.Node {
+	width := cx.Env().Window().Width
+	pickTable := target.PID != 0 || width < 1550
+	stackCell := target.PID != 0 || width < 1250
+	masterWidth := core.Points(256)
+	if pickTable {
+		masterWidth = 218
+	}
+	if target.PID != 0 || width < 1050 {
+		masterWidth = 176
+	}
+
+	// The workbench itself must not subscribe to uptime, query results or the
+	// catalog. Keep each scroll mounted and update only its inner content.
+	runtimeMemo := core.NewMemo(cx, func() string { return instancesStructureSignature(s.instances.Get()) })
+	masterCol := core.View{
+		Style:     core.Style{Width: core.Pt(masterWidth), FlexShrink: core.Shrink(0), MinHeight: core.Pt(0)},
 		StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
 		Children: []core.Node{
-			core.Dynamic(func(cx *core.Scope) core.Node {
-				tables := s.dbTables.Get()
-				header := core.View{
-					Style: core.Style{
-						Direction:  core.Row,
-						AlignItems: core.AlignCenter,
-						Gap:        6,
-						Padding:    core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceM),
-					},
-					Children: []core.Node{
-						ui.Icon(lucide.Table, 14, colors.Muted),
-						core.Text{
-							Content:   fmt.Sprintf(s.t("数据表 (%d)"), len(tables)),
-							MaxLines:  1,
-							Style:     ui.TypeCaption.Merge(core.Style{FontWeight: ui.Semibold}),
-							StyleFunc: ui.Colored(colors.Muted),
-						},
-					},
-				}
-				if len(tables) == 0 {
-					return core.View{
-						Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceXS, Padding: core.All(workspaceui.SpaceS)},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0)},
 						Children: []core.Node{
-							header,
-							hDivider(colors),
-							core.View{
-								Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
-								Children: []core.Node{core.Text{Content: s.t("当前数据库未发现用户数据表。"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
-							},
-						},
-					}
-				}
-				kit := workspaceui.ColorsOf(cx)
-				active := s.selectedTable.Get()
-				rows := make([]core.Node, 0, len(tables))
-				for _, t := range tables {
-					tb := t
-					isSelected := active == tb
-					textColor := colors.Text
-					iconTint := colors.Muted
-					if isSelected {
-						textColor = colors.Accent
-						iconTint = colors.Accent
-					}
-					rows = append(rows, core.View{
-						Role:    core.RoleButton,
-						Label:   tb,
-						OnPress: func(core.PressEvent) { s.selectDBTable(tb) },
-						Style: core.Style{
-							Direction:    core.Row,
-							AlignItems:   core.AlignCenter,
-							Gap:          6,
-							Height:       core.Pt(28),
-							Padding:      core.Symmetric(0, workspaceui.SpaceS),
-							CornerRadius: ui.RadiusControl,
-						},
-						StyleFunc: func() core.Style {
-							if isSelected {
-								return core.Style{Background: kit.Selected()}
-							}
-							return core.Style{Hover: &core.Style{Background: colors.Hover()}}
-						},
-						Children: []core.Node{
-							ui.Icon(lucide.Table, 13, iconTint),
-							core.Text{
-								Content:   tb,
-								MaxLines:  1,
-								Style:     ui.TypeCaption.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)}),
-								StyleFunc: ui.Colored(textColor),
-							},
-						},
-					})
-				}
-				return core.View{
-					Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
-					Children: []core.Node{
-						header,
-						hDivider(colors),
-						core.Scroll{
-							Style: ui.FillRest,
-							Children: []core.Node{
-								core.View{
-									Style:    core.Style{Padding: core.All(workspaceui.SpaceXS), Gap: 2},
-									Children: rows,
-								},
+							workspaceui.SearchField{
+								Placeholder: func() string {
+									if target.PID != 0 {
+										return s.t("搜索数据库")
+									}
+									return s.tr("slots.search.placeholder")
+								}(),
+								Value:    s.dbSearch.Get,
+								OnChange: s.dbSearch.Set,
 							},
 						},
 					},
-				}
-			}),
+					ui.IconButton{
+						Label:   s.tr("slots.rescan_db"),
+						Icon:    lucide.RefreshCw,
+						OnPress: s.refresh,
+					},
+				},
+			},
+			hDivider(colors),
+			core.Scroll{
+				TestID: "db-catalog-scroll",
+				Style:  ui.FillRest,
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Padding: core.All(workspaceui.SpaceS), Gap: 2},
+						Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
+							_ = runtimeMemo.Get()
+							return renderDBCatalogRows(cx, s, colors, target)
+						})},
+					},
+				},
+			},
 		},
 	}
 
@@ -866,80 +934,37 @@ func renderDatabaseInspector(cx *core.Scope, s *appState, colors ui.Colors) core
 		},
 	}
 
-	resultSection := core.Dynamic(func(cx *core.Scope) core.Node {
-		if s.dbReading.Get() {
-			return core.Text{Content: s.t("正在执行查询…"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}
-		}
-		if msg := s.dbError.Get(); msg != "" {
-			return workspaceui.Banner{Tone: workspaceui.Danger, Icon: lucide.CircleAlert, Text: msg}
-		}
-		res := s.dbResult.Get()
-		if res == nil {
-			return nil
-		}
-		if len(res.Rows) == 0 {
-			return ui.FormSection{
-				Title: s.t("查询结果 (0 行)"),
-				Children: []core.Node{
-					core.View{
-						Style:    core.Style{Padding: core.All(workspaceui.SpaceM)},
-						Children: []core.Node{core.Text{Content: s.t("空结果集"), Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)}},
-					},
-				},
-			}
-		}
-		return ui.FormSection{
-			Title: fmt.Sprintf(s.t("查询结果 (%d 行 · %d 列)"), len(res.Rows), len(res.Columns)),
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(workspaceui.SpaceXS, workspaceui.SpaceM)},
-					Children: []core.Node{
-						core.Text{Content: s.t("拖动分隔线调整列宽，点选单元格查看详情。"), MaxLines: 2, Style: ui.TypeCaption.Merge(core.Style{FlexGrow: 1, FlexBasis: core.Pt(0), MinWidth: core.Pt(0)}), StyleFunc: ui.Colored(colors.Muted)},
-						ui.Button{
-							Text:    s.t("复制 JSON"),
-							Icon:    lucide.Copy,
-							Size:    ui.SizeSmall,
-							Variant: ui.ButtonSecondary,
-							OnPress: func() {
-								cx.WriteClipboardItems([]core.ClipboardItem{{Representations: []core.ClipboardRepresentation{{Type: "text/plain", Data: []byte(res.RawJSON)}}}})
-								s.showNotice(ui.ToastSuccess, s.t("已复制查询结果 JSON"), fmt.Sprintf(s.t("%d 行"), len(res.Rows)))
-							},
-						},
-					},
-				},
-				hDivider(colors),
-				renderDBResultTable(cx, s, colors, res),
-			},
-		}
-	})
-
 	var tableRail, queryContent []core.Node
 	if pickTable {
-		options := make([]ui.Option[string], 0, len(s.dbTables.Get()))
-		for _, table := range s.dbTables.Get() {
-			options = append(options, ui.Option[string]{Value: table, Label: table})
-		}
-		if len(options) > 0 {
-			queryContent = append(queryContent, ui.FormRow{
-				Title:   s.t("数据表"),
-				Control: ui.Select[string]{Label: s.t("选择数据表"), Placeholder: s.t("自定义 SQL"), Value: s.selectedTable.Get, OnChange: s.selectDBTable, Options: options, Style: core.Style{MinWidth: core.Pt(200)}},
-			})
-		}
+		queryContent = append(queryContent, core.Dynamic(func(cx *core.Scope) core.Node {
+			tables := s.dbTables.Get()
+			if len(tables) == 0 {
+				return nil
+			}
+			options := make([]ui.Option[string], 0, len(tables))
+			for _, table := range tables {
+				options = append(options, ui.Option[string]{Value: table, Label: table})
+			}
+			return ui.FormRow{Title: s.t("数据表"), Control: ui.Select[string]{Label: s.t("选择数据表"), Placeholder: s.t("自定义 SQL"), Value: s.selectedTable.Get, OnChange: s.selectDBTable, Options: options, Style: core.Style{MinWidth: core.Pt(200)}}}
+		}))
 	} else {
-		tableRail = []core.Node{tablesCol, vDivider(colors)}
+		tableRail = []core.Node{renderDBTableRail(cx, s, colors), vDivider(colors)}
 	}
-	queryContent = append(queryContent, queryCard, resultSection)
-	tableRail = append(tableRail, core.Scroll{
-		Style:    ui.FillRest,
-		Children: []core.Node{core.View{Style: core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceM}, Children: queryContent}},
-	})
+	queryContent = append(queryContent, queryCard, core.Text{Content: s.t("只读查询 · 拖动分隔线调整列宽，点击单元格查看详情。"), MaxLines: 1, Style: ui.TypeCaption, StyleFunc: ui.Colored(colors.Muted)})
+	tableRail = append(tableRail, core.View{Style: ui.FillRest, Children: []core.Node{
+		core.View{Style: core.Style{Padding: core.All(workspaceui.SpaceM), Gap: workspaceui.SpaceS, FlexShrink: core.NoShrink}, Children: queryContent},
+		renderDBResults(cx, s, colors),
+	}})
 	detailCol := core.View{
 		Style: core.Style{FlexGrow: 1, MinWidth: core.Pt(0), MinHeight: core.Pt(0)},
 		Children: []core.Node{
 			core.View{
 				Style:     core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: workspaceui.SpaceS, Padding: core.Symmetric(workspaceui.SpaceS, workspaceui.SpaceL)},
 				StyleFunc: func() core.Style { return core.Style{Background: colors.Raised()} },
-				Children:  headerChildren,
+				Children: []core.Node{core.Dynamic(func(cx *core.Scope) core.Node {
+					_ = runtimeMemo.Get()
+					return renderDBHeader(cx, s, colors, target)
+				})},
 			},
 			hDivider(colors),
 			core.View{
@@ -1125,16 +1150,7 @@ func renderDBResultTable(cx *core.Scope, s *appState, colors ui.Colors, res *apk
 		})
 	}
 
-	return core.Scroll{
-		Horizontal: true,
-		Style:      core.Style{MinWidth: core.Pt(0)},
-		Children: []core.Node{
-			core.View{
-				Style:    core.Style{Gap: 0},
-				Children: tableRows,
-			},
-		},
-	}
+	return core.View{Style: core.Style{Gap: 0}, Children: tableRows}
 }
 
 func renderDBCellInspector(cx *core.Scope, s *appState, colors ui.Colors, cell dbSelectedCell, stacked bool) core.Node {

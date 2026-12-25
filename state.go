@@ -153,6 +153,9 @@ type appState struct {
 	dbError       *core.Signal[string]
 	liveActionsOpen *core.Signal[bool]
 	dbReading     *core.Signal[bool]
+	dbTarget        *core.Signal[instanceDBTarget]
+	dbResultEpoch   *core.Signal[int]
+	dbQueryKey      string
 	dbContext     context.Context
 	cancelDB      context.CancelFunc
 	cancelQuery   context.CancelFunc
@@ -416,6 +419,8 @@ func newAppState(cx *core.Scope) *appState {
 		dbError:       core.NewSignal(cx, ""),
 		liveActionsOpen: core.NewSignal(cx,true),
 		dbReading:     core.NewSignal(cx, false),
+		dbTarget:           core.NewSignal(cx, instanceDBTarget{}),
+		dbResultEpoch:      core.NewSignal(cx, 0),
 		dbSelectedCell: core.NewSignal[*dbSelectedCell](cx, nil),
 		dbColWidths:    map[string]core.Points{},
 		dbColWidthsVer: core.NewSignal(cx, 0),
@@ -565,6 +570,13 @@ func (s *appState) setSection(id string) {
 	}
 	s.section.Set(id)
 	s.sectionOn.Store(id)
+	if id == navSlots {
+		s.setDatabaseTarget(instanceDBTarget{})
+	}
+	if id == navInstances && s.instanceTab.GetUntracked() == "db" {
+		s.syncInstanceDatabase()
+		s.refresh()
+	}
 	if s.shouldCollectMetrics() {
 		s.refresh()
 	}
@@ -573,6 +585,10 @@ func (s *appState) setSection(id string) {
 func (s *appState) setInstanceTab(tab string) {
 	s.instanceTab.Set(tab)
 	s.instanceTabOn.Store(tab)
+	if tab == "db" {
+		s.syncInstanceDatabase()
+		s.refresh()
+	}
 	if s.shouldCollectMetrics() {
 		s.refresh()
 	}
@@ -794,6 +810,7 @@ func (s *appState) selectHistoryItem(h historyInstance) {
 	s.focusLaunchID = 0
 	s.selectedPID.Set(0)
 	s.selectedHistoryKey.Set(h.key())
+	s.syncInstanceDatabase()
 }
 
 func (s *appState) removeHistoryItem(key string) {
@@ -1072,6 +1089,7 @@ func (s *appState) applyAutoRefreshedInstances(insts []apksim.Instance) {
 	prev := s.instances.GetUntracked()
 	if instancesSignature(prev) == instancesSignature(insts) {
 		s.focusLaunchedInstance(insts)
+		s.syncInstanceDatabase()
 		return
 	}
 	structChanged := instancesStructureSignature(prev) != instancesStructureSignature(insts)
@@ -1095,6 +1113,7 @@ func (s *appState) applyAutoRefreshedInstances(insts []apksim.Instance) {
 		s.selectedPID.Set(insts[0].PID)
 	}
 	s.focusLaunchedInstance(insts)
+	s.syncInstanceDatabase()
 	s.ensureLogcatForSelected()
 }
 
@@ -1182,6 +1201,7 @@ func (s *appState) refresh() {
 				s.selectedPID.Set(insts[0].PID)
 			}
 			s.focusLaunchedInstance(insts)
+			s.syncInstanceDatabase()
 			s.ensureLogcatForSelected()
 		})
 	}()
@@ -1670,6 +1690,10 @@ func (s *appState) selectInstancePID(pid int) {
 		return
 	}
 	s.selectedPID.Set(pid)
+	s.syncInstanceDatabase()
+	if s.section.GetUntracked() == navInstances && s.instanceTab.GetUntracked() == "db" {
+		s.refresh()
+	}
 	if s.logAutoCollect.GetUntracked() {
 		s.ensureLogcatForSelected()
 	}
@@ -1969,6 +1993,14 @@ func (s *appState) openServeURL() {
 }
 
 func (s *appState) selectDatabase(path string) {
+	if path != "" && !s.databasePathAllowed(path) {
+		return
+	}
+	if path == s.selectedDB.GetUntracked() && (path == "" || s.dbContext != nil) {
+		return
+	}
+	s.dbQueryKey = ""
+	s.dbResultEpoch.Update(func(n int) int { return n + 1 })
 	if s.cancelDB != nil {
 		s.cancelDB()
 	}
@@ -1990,7 +2022,7 @@ func (s *appState) selectDatabase(path string) {
 	go func() {
 		tables, err := apksim.ListTables(ctx, path)
 		s.cx.Post(func() {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || !s.databasePathAllowed(path) {
 				return
 			}
 			if err != nil {
@@ -2038,28 +2070,9 @@ func (s *appState) openDatabaseForPackage(pkg, slot string) {
 }
 
 func (s *appState) openDatabaseForInstance(inst apksim.Instance) {
-	pkg := s.resolveInstancePackage(inst.Package, inst.APK, inst.APKName)
-	slot := inst.Slot
-	if slot == "" {
-		var match *apksim.SlotInfo
-		for _, candidate := range s.slots.GetUntracked() {
-			if pkg != "" && candidate.Package != pkg {
-				continue
-			}
-			if !candidate.HeldBy(inst.PID) {
-				continue
-			}
-			if match != nil {
-				match = nil
-				break
-			}
-			match = &candidate
-		}
-		if match != nil {
-			pkg, slot = match.Package, match.Name
-		}
-	}
-	s.showTargetDatabase(pkg, slot, inst.APKName, false)
+	s.selectInstancePID(inst.PID)
+	s.setSection(navInstances)
+	s.setInstanceTab("db")
 }
 
 func (s *appState) openDatabaseForTarget(pkg, slot, apkPath, apkName string) {
@@ -2067,6 +2080,7 @@ func (s *appState) openDatabaseForTarget(pkg, slot, apkPath, apkName string) {
 }
 
 func (s *appState) showTargetDatabase(pkg, slot, apkName string, appWide bool) {
+	s.setDatabaseTarget(instanceDBTarget{})
 	path := ""
 	if pkg != "" {
 		for _, db := range s.databases.GetUntracked() {
@@ -2104,12 +2118,12 @@ func (s *appState) showTargetDatabase(pkg, slot, apkName string, appWide bool) {
 
 func (s *appState) selectDBTable(table string) {
 	path := s.selectedDB.GetUntracked()
-	if path == "" || strings.TrimSpace(table) == "" {
+	if path == "" || strings.TrimSpace(table) == "" || !s.databasePathAllowed(path) {
 		return
 	}
 	s.selectedTable.Set(table)
 	s.dbSQL.Set(fmt.Sprintf(`SELECT * FROM "%s" LIMIT 50;`, strings.ReplaceAll(table, `"`, `""`)))
-	s.readDBResult(func(ctx context.Context) (*apksim.DBQueryResult, error) {
+	s.readDBResult(path, s.dbSQL.GetUntracked(), func(ctx context.Context) (*apksim.DBQueryResult, error) {
 		return apksim.QueryTableRows(ctx, path, table, 50)
 	})
 }
@@ -2120,30 +2134,41 @@ func (s *appState) runDBSQL() {
 		s.showNotice(ui.ToastWarning, s.t("未选择数据库"), s.t("请先选择一个 SQLite 数据库文件。"))
 		return
 	}
+	if !s.databasePathAllowed(path) {
+		return
+	}
 	if query == "" {
 		s.showNotice(ui.ToastWarning, s.t("SQL 为空"), s.t("请输入只读 SELECT 查询。"))
 		return
 	}
+	if table := s.selectedTable.GetUntracked(); table != "" && query == fmt.Sprintf(`SELECT * FROM "%s" LIMIT 50;`, strings.ReplaceAll(table, `"`, `""`)) {
+		s.selectDBTable(table)
+		return
+	}
 	s.selectedTable.Set("")
-	s.readDBResult(func(ctx context.Context) (*apksim.DBQueryResult, error) {
+	s.readDBResult(path, query, func(ctx context.Context) (*apksim.DBQueryResult, error) {
 		return apksim.RunReadOnlySQL(ctx, path, query)
 	})
 }
 
-func (s *appState) readDBResult(read func(context.Context) (*apksim.DBQueryResult, error)) {
+func (s *appState) readDBResult(path, query string, read func(context.Context) (*apksim.DBQueryResult, error)) {
 	if s.cancelQuery != nil {
 		s.cancelQuery()
 	}
 	ctx, cancel := context.WithCancel(s.dbContext)
 	s.cancelQuery = cancel
+	if s.dbQueryKey != query {
+		s.dbQueryKey = query
+		s.dbResult.Set(nil)
+		s.dbResultEpoch.Update(func(n int) int { return n + 1 })
+	}
 	s.dbSelectedCell.Set(nil)
-	s.dbResult.Set(nil)
 	s.dbError.Set("")
 	s.dbReading.Set(true)
 	go func() {
 		res, err := read(ctx)
 		s.cx.Post(func() {
-			if ctx.Err() != nil {
+			if ctx.Err() != nil || !s.databasePathAllowed(path) {
 				return
 			}
 			s.dbReading.Set(false)

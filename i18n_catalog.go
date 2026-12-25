@@ -74,6 +74,7 @@ var catalogZhCN = map[string]string{
 	// Core section tabs & common labels
 	"instances.tab.overview":  "概览",
 	"instances.tab.logs":      "日志",
+	"instances.tab.db":         "数据库",
 	"instances.tab.control":   "控制",
 	"instances.filter.all":    "全部",
 	"instances.filter.run":    "运行中",
@@ -164,6 +165,7 @@ var catalogEn = map[string]string{
 	// Core section tabs & common labels
 	"instances.tab.overview":  "Overview",
 	"instances.tab.logs":      "Logs",
+	"instances.tab.db":         "Database",
 	"instances.tab.control":   "Control",
 	"instances.filter.all":    "All",
 	"instances.filter.run":    "Running",
