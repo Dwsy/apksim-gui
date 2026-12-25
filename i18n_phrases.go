@@ -533,4 +533,5 @@ var phraseEn = map[string]string{
 	"整行 JSON":                        "Row JSON",
 	"复制整行":                           "Copy Row",
 	"已复制整行 JSON":                     "Copied row JSON",
+	"apksim 截图预览":                    "apksim screenshot preview",
 }
