@@ -547,6 +547,7 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 								Value:    s.instanceTab.Get,
 								OnChange: s.setInstanceTab,
 								Options: []ui.Option[string]{
+									{Value: "live", Label: s.t("实时画面")},
 									{Value: "overview", Label: s.tr("instances.tab.overview")},
 									{Value: "logs", Label: s.tr("instances.tab.logs")},
 									{Value: "control", Label: s.tr("instances.tab.control")},
@@ -568,6 +569,8 @@ func renderInstanceDetail(cx *core.Scope, s *appState, colors ui.Colors) core.No
 
 	tabBody := core.Dynamic(func(cx *core.Scope) core.Node {
 		switch s.instanceTab.Get() {
+		case "live":
+			return renderLiveInstance(cx,s,colors,it)
 		case "control", "port":
 			return core.Scroll{
 				Style: ui.FillRest,

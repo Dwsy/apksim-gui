@@ -1,6 +1,7 @@
 package main
 
 import (
+	"github.com/dengwenyu/apksim-gui/internal/surfaceview"
 	"github.com/frostyard/frostui/workspaceui"
 	"github.com/nsgo-dev/nsgo"
 	"github.com/nsgo-dev/nsgo/base"
@@ -320,4 +321,7 @@ func sectionTitle(s *appState) string {
 	}
 }
 
-func main() { nsgo.Run(Root) }
+func main() {
+	options := append([]nsgo.Option{nsgo.WindowSize(1180, 760)}, surfaceview.Options()...)
+	nsgo.Run(Root, options...)
+}

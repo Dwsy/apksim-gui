@@ -151,6 +151,7 @@ type appState struct {
 	dbSQL         *core.Signal[string]
 	dbResult      *core.Signal[*apksim.DBQueryResult]
 	dbError       *core.Signal[string]
+	liveActionsOpen *core.Signal[bool]
 	dbReading     *core.Signal[bool]
 	dbContext     context.Context
 	cancelDB      context.CancelFunc
@@ -368,7 +369,7 @@ func newAppState(cx *core.Scope) *appState {
 		procs:         apksim.NewProcessManager(),
 		serve:         apksim.NewServeManager(),
 		section:         core.NewSignal(cx, navApps),
-		instanceTab:       core.NewSignal(cx, "overview"),
+		instanceTab:       core.NewSignal(cx, "live"),
 		instanceListWidth: core.NewSignal(cx, savedListWidth),
 		perfMonitor:       core.NewSignal(cx, savedPerfMonitor),
 		instanceNotes:     savedNotes,
@@ -406,6 +407,7 @@ func newAppState(cx *core.Scope) *appState {
 		dbSQL:         core.NewSignal(cx, ""),
 		dbResult:      core.NewSignal[*apksim.DBQueryResult](cx, nil),
 		dbError:       core.NewSignal(cx, ""),
+		liveActionsOpen: core.NewSignal(cx,true),
 		dbReading:     core.NewSignal(cx, false),
 		dbSelectedCell: core.NewSignal[*dbSelectedCell](cx, nil),
 		dbColWidths:    map[string]core.Points{},
@@ -486,7 +488,7 @@ func newAppState(cx *core.Scope) *appState {
 	}
 	s.perfMonitorOn.Store(savedPerfMonitor)
 	s.sectionOn.Store(navApps)
-	s.instanceTabOn.Store("overview")
+	s.instanceTabOn.Store("live")
 
 	pollCtx, pollCancel := context.WithCancel(context.Background())
 	cx.Cleanup(func() {
