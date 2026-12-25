@@ -1,9 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/dengwenyu/apksim-gui/internal/apksim"
@@ -86,10 +90,49 @@ func renderAppsView(cx *core.Scope, s *appState) core.Node {
 	}
 }
 
+var (
+	iconCacheMu  sync.Mutex
+	iconCacheURI = map[string]string{}
+)
+
+func cachedIconURI(data []byte) string {
+	if len(data) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	key := hex.EncodeToString(sum[:8])
+	iconCacheMu.Lock()
+	defer iconCacheMu.Unlock()
+	if uri, ok := iconCacheURI[key]; ok {
+		return uri
+	}
+	dir := filepath.Join(os.TempDir(), "apksim-gui-icons")
+	_ = os.MkdirAll(dir, 0o755)
+	ext := ".png"
+	if len(data) >= 2 && data[0] == 0xFF && data[1] == 0xD8 {
+		ext = ".jpg"
+	} else if len(data) >= 12 && string(data[0:4]) == "RIFF" && string(data[8:12]) == "WEBP" {
+		ext = ".webp"
+	}
+	p := filepath.Join(dir, key+ext)
+	if _, err := os.Stat(p); err != nil {
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			return ""
+		}
+	}
+	uri := "file://" + p
+	iconCacheURI[key] = uri
+	return uri
+}
+
 func renderAppIcon(cx *core.Scope, app apksim.AppEntry, colors ui.Colors, size core.Points) core.Node {
 	if len(app.IconBytes) > 0 {
+		src := core.ImageSource{Data: app.IconBytes}
+		if uri := cachedIconURI(app.IconBytes); uri != "" {
+			src = core.Src(uri)
+		}
 		return core.Image{
-			Source:     core.ImageSource{Data: app.IconBytes},
+			Source:     src,
 			ResizeMode: core.Contain,
 			Label:      app.Label + " 图标",
 			Style: core.Style{
