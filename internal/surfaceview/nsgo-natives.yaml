@@ -3,7 +3,7 @@ libraries:
   macos_arm64:
     - name: libapksim-live.dylib
       path: lib/macos-arm64/libapksim-live.dylib
-      sha256: "65422f5c1025b260533d56d6335a342208bbd247cf99762169d42e2d199f50dc"
+      sha256: "08fb98c8c64491a2bf1987a93f41086d535ee688e66df25e726d00a3f6289546"
       licenses: [licenses/LICENSE, licenses/NOTICE]
   macos_x64: []
   windows_arm64: []

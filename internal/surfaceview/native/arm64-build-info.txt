@@ -1,0 +1,4 @@
+target=darwin/arm64
+minimum_macos=13.0
+sdk=27.3
+Apple clang version 21.0.0 (clang-2100.5.3.3)
