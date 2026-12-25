@@ -5,6 +5,9 @@ Native macOS desktop GUI for `apksim` (`0.104.0`), built with **NSGo `v0.7.0`** 
 ## 1. Quick Commands
 
 ```bash
+# Run dev mode without occupying port 8080 (nsgo.yaml has no dev.port field)
+go tool nsgo dev -port 38090
+
 # Run tests + WASM build + native macOS build (required verification)
 go tool nsgo test ./... && GOOS=js GOARCH=wasm go build ./... && go build ./...
 

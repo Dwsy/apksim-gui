@@ -55,10 +55,10 @@ Run a single backend test:
 go test -v ./internal/apksim -run TestDatabaseInspectorReadOnly
 ```
 
-Start in dev mode (with hot reload):
+Start in dev mode (with hot reload, using port `38090` instead of default `8080`):
 
 ```bash
-go tool nsgo dev
+go tool nsgo dev -port 38090
 ```
 
 Build configured targets via NSGo (`nsgo.yaml`):
